@@ -142,8 +142,13 @@ export const App: React.FC = () => {
   ]);
 
   useEffect(() => {
-    fetchNearbyPlaces();
+    // Small debounce prevents React Strict Mode double-mount from firing duplicate Overpass requests
+    const timerId = window.setTimeout(() => {
+      fetchNearbyPlaces();
+    }, 120);
+
     return () => {
+      window.clearTimeout(timerId);
       searchAbortRef.current?.abort();
     };
   }, [fetchNearbyPlaces]);

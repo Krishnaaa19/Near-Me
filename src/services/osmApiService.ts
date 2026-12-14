@@ -17,12 +17,57 @@ import {
 } from '../utils/geoUtils';
 import { storageService } from './storageService';
 
+export type ApiErrorCode =
+  | 'INVALID_QUERY'
+  | 'ACCESS_DENIED'
+  | 'RATE_LIMITED'
+  | 'SERVER_UNAVAILABLE'
+  | 'TIMEOUT'
+  | 'NETWORK_ERROR'
+  | 'INVALID_RESPONSE'
+  | 'ABORTED';
+
+export class ApiRequestError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status?: number;
+  readonly retryable: boolean;
+  readonly canSwitchEndpoint: boolean;
+
+  constructor(options: {
+    code: ApiErrorCode;
+    message: string;
+    status?: number;
+    retryable?: boolean;
+    canSwitchEndpoint?: boolean;
+  }) {
+    super(options.message);
+    this.name = 'ApiRequestError';
+    this.code = options.code;
+    this.status = options.status;
+    this.retryable = options.retryable ?? false;
+    this.canSwitchEndpoint = options.canSwitchEndpoint ?? false;
+  }
+}
+
+const DEFAULT_OVERPASS_PRIMARY = 'https://overpass-api.de/api/interpreter';
+const DEFAULT_OVERPASS_FALLBACK = 'https://overpass.kumi.systems/api/interpreter';
+
+function buildOverpassEndpointList(): string[] {
+  const primary =
+    import.meta.env.VITE_OVERPASS_ENDPOINT?.trim() || DEFAULT_OVERPASS_PRIMARY;
+  const fallbackEnv = import.meta.env.VITE_OVERPASS_FALLBACK_ENDPOINT?.trim();
+  const fallback =
+    fallbackEnv === 'none'
+      ? ''
+      : fallbackEnv || DEFAULT_OVERPASS_FALLBACK;
+
+  return [primary, fallback].filter(
+    (v, i, arr) => Boolean(v) && arr.indexOf(v) === i
+  );
+}
+
 export const OSM_CONFIG = {
-  overpassEndpoints: [
-    import.meta.env.VITE_OVERPASS_ENDPOINT?.trim() ||
-      'https://overpass-api.de/api/interpreter',
-    'https://overpass.kumi.systems/api/interpreter',
-  ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i),
+  overpassEndpoints: buildOverpassEndpointList(),
   nominatimEndpoint:
     import.meta.env.VITE_NOMINATIM_ENDPOINT?.trim() ||
     'https://nominatim.openstreetmap.org',
@@ -35,6 +80,8 @@ const placesCache = new Map<string, { timestamp: number; places: Place[] }>();
 const nominatimSearchCache = new Map<string, AddressSuggestion[]>();
 const reverseGeocodeCache = new Map<string, string | null>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
+const OVERPASS_TIMEOUT_MS = 22000;
+const TRANSIENT_RETRY_DELAY_MS = 1200;
 
 interface OverpassElement {
   type: OsmElementType;
@@ -45,19 +92,39 @@ interface OverpassElement {
   tags?: Record<string, string>;
 }
 
+interface OverpassJsonPayload {
+  elements?: OverpassElement[];
+  remark?: string;
+}
+
+function logDevDiagnostic(context: string, detail: unknown): void {
+  if (import.meta.env.DEV) {
+    console.warn(`[NearMe API] ${context}:`, detail);
+  }
+}
+
 export function validateQueryParams(
   lat: number,
   lng: number,
   radiusMeters: number
 ): { lat: number; lng: number; radius: number } {
   if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
-    throw new Error(`Invalid latitude: ${lat}`);
+    throw new ApiRequestError({
+      code: 'INVALID_QUERY',
+      message: 'The selected latitude is invalid.',
+    });
   }
   if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
-    throw new Error(`Invalid longitude: ${lng}`);
+    throw new ApiRequestError({
+      code: 'INVALID_QUERY',
+      message: 'The selected longitude is invalid.',
+    });
   }
   if (!Number.isFinite(radiusMeters) || radiusMeters <= 0) {
-    throw new Error(`Invalid radius: ${radiusMeters}`);
+    throw new ApiRequestError({
+      code: 'INVALID_QUERY',
+      message: 'The selected search radius is invalid.',
+    });
   }
 
   return {
@@ -80,7 +147,10 @@ export function validateBounds(bounds: MapBounds): MapBounds {
     !Number.isFinite(east) ||
     south >= north
   ) {
-    throw new Error('Invalid map viewport bounds.');
+    throw new ApiRequestError({
+      code: 'INVALID_QUERY',
+      message: 'The active map viewport bounds are invalid.',
+    });
   }
   return { south, west, north, east };
 }
@@ -168,6 +238,249 @@ ${statements.join('\n')}
 out center tags;`;
 }
 
+/**
+ * Extracts a short, safe diagnostic string from XML, HTML, or plain text error responses
+ * without ever surfacing raw markup to end users.
+ */
+function extractNonJsonDiagnostic(rawText: string): {
+  kind: 'xml' | 'html' | 'text';
+  diagnostic: string;
+} {
+  const trimmed = rawText.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (lower.startsWith('<?xml') || lower.includes('<osm') || lower.includes('<remark')) {
+    const remarkMatch = trimmed.match(/<remark[^>]*>([\s\S]*?)<\/remark>/i);
+    const errorMatch = trimmed.match(/<error[^>]*>([\s\S]*?)<\/error>/i);
+    const extracted = (remarkMatch?.[1] || errorMatch?.[1] || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180);
+    return {
+      kind: 'xml',
+      diagnostic: extracted || 'XML payload returned instead of JSON.',
+    };
+  }
+
+  if (lower.startsWith('<!doctype') || lower.startsWith('<html') || lower.includes('<body')) {
+    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const h1Match = trimmed.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+    const extracted = (titleMatch?.[1] || h1Match?.[1] || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180);
+    return {
+      kind: 'html',
+      diagnostic: extracted || 'HTML error page returned instead of JSON.',
+    };
+  }
+
+  return {
+    kind: 'text',
+    diagnostic: trimmed.replace(/\s+/g, ' ').slice(0, 180),
+  };
+}
+
+function classifyNonJsonPayload(
+  rawText: string,
+  status: number,
+  serviceLabel: string
+): ApiRequestError {
+  const { kind, diagnostic } = extractNonJsonDiagnostic(rawText);
+  const lowerDiag = diagnostic.toLowerCase();
+
+  logDevDiagnostic(`${serviceLabel} non-JSON (${kind}, HTTP ${status})`, diagnostic);
+
+  if (/rate|too many|quota|slot/i.test(lowerDiag)) {
+    return new ApiRequestError({
+      code: 'RATE_LIMITED',
+      status,
+      retryable: false,
+      canSwitchEndpoint: false,
+      message:
+        'Too many searches have been made recently. Please wait a moment before trying again.',
+    });
+  }
+
+  if (/timeout|timed out|runtime error.*time/i.test(lowerDiag)) {
+    return new ApiRequestError({
+      code: 'TIMEOUT',
+      status,
+      retryable: true,
+      canSwitchEndpoint: true,
+      message:
+        'The location service is taking too long to respond. Please try again.',
+    });
+  }
+
+  if (/syntax error|parse error|static error|unknown/i.test(lowerDiag)) {
+    return new ApiRequestError({
+      code: 'INVALID_QUERY',
+      status,
+      retryable: false,
+      canSwitchEndpoint: false,
+      message:
+        'The location search could not be completed. Please try a different category or location.',
+    });
+  }
+
+  return new ApiRequestError({
+    code: 'SERVER_UNAVAILABLE',
+    status,
+    retryable: true,
+    canSwitchEndpoint: true,
+    message:
+      'The nearby-place service is temporarily unavailable. Please try again shortly.',
+  });
+}
+
+function classifyHttpStatus(
+  status: number,
+  rawText: string,
+  serviceLabel: string
+): ApiRequestError {
+  const { diagnostic } = extractNonJsonDiagnostic(rawText);
+  logDevDiagnostic(`${serviceLabel} HTTP ${status}`, diagnostic);
+
+  if (status === 400) {
+    return new ApiRequestError({
+      code: 'INVALID_QUERY',
+      status,
+      retryable: false,
+      canSwitchEndpoint: false,
+      message:
+        'The location search could not be completed. Please try a different category or location.',
+    });
+  }
+
+  if (status === 401 || status === 403) {
+    return new ApiRequestError({
+      code: 'ACCESS_DENIED',
+      status,
+      retryable: false,
+      canSwitchEndpoint: false,
+      message:
+        'Access to the location service was denied. Please try again later.',
+    });
+  }
+
+  if (status === 429) {
+    return new ApiRequestError({
+      code: 'RATE_LIMITED',
+      status,
+      retryable: false,
+      canSwitchEndpoint: false,
+      message:
+        'Too many searches have been made recently. Please wait a moment before trying again.',
+    });
+  }
+
+  if (status === 408 || status === 504) {
+    return new ApiRequestError({
+      code: 'TIMEOUT',
+      status,
+      retryable: true,
+      canSwitchEndpoint: true,
+      message:
+        'The location service is taking too long to respond. Please try again.',
+    });
+  }
+
+  if (status >= 500) {
+    return new ApiRequestError({
+      code: 'SERVER_UNAVAILABLE',
+      status,
+      retryable: true,
+      canSwitchEndpoint: true,
+      message:
+        'The nearby-place service is temporarily unavailable. Please try again shortly.',
+    });
+  }
+
+  return new ApiRequestError({
+    code: 'INVALID_RESPONSE',
+    status,
+    retryable: false,
+    canSwitchEndpoint: false,
+    message:
+      'The nearby-place service returned an unexpected error. Please try again.',
+  });
+}
+
+/**
+ * Safely inspects HTTP status, Content-Type, and raw text body before parsing JSON.
+ * Never calls response.json() blindly.
+ */
+export async function parseSafeJsonResponse<T>(
+  response: Response,
+  serviceLabel: string
+): Promise<T> {
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const rawText = await response.text();
+  const trimmed = rawText.trim();
+
+  if (!response.ok) {
+    if (response.status === 429) {
+      throw classifyHttpStatus(429, rawText, serviceLabel);
+    }
+    if (trimmed.startsWith('<')) {
+      const nonJsonErr = classifyNonJsonPayload(rawText, response.status, serviceLabel);
+      if (response.status === 400) {
+        throw new ApiRequestError({
+          code: 'INVALID_QUERY',
+          status: 400,
+          retryable: false,
+          canSwitchEndpoint: false,
+          message:
+            'The location search could not be completed. Please try a different category or location.',
+        });
+      }
+      throw nonJsonErr;
+    }
+    throw classifyHttpStatus(response.status, rawText, serviceLabel);
+  }
+
+  if (!trimmed) {
+    logDevDiagnostic(`${serviceLabel} empty body`, `HTTP ${response.status}`);
+    throw new ApiRequestError({
+      code: 'INVALID_RESPONSE',
+      status: response.status,
+      retryable: true,
+      canSwitchEndpoint: true,
+      message:
+        'The nearby-place service returned an empty response. Please try again shortly.',
+    });
+  }
+
+  const looksLikeMarkup = trimmed.startsWith('<');
+  const isXmlOrHtmlContentType =
+    contentType.includes('xml') || contentType.includes('html');
+
+  if (looksLikeMarkup || (isXmlOrHtmlContentType && !contentType.includes('json'))) {
+    throw classifyNonJsonPayload(rawText, response.status, serviceLabel);
+  }
+
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch (err) {
+    logDevDiagnostic(`${serviceLabel} malformed JSON`, {
+      contentType,
+      snippet: trimmed.slice(0, 160),
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw new ApiRequestError({
+      code: 'INVALID_RESPONSE',
+      status: response.status,
+      retryable: true,
+      canSwitchEndpoint: true,
+      message:
+        'The nearby-place service returned an invalid data format. Please try again shortly.',
+    });
+  }
+}
+
 const NON_HINDU_RELIGIONS = new Set([
   'christian',
   'muslim',
@@ -219,7 +532,6 @@ function isStrictlyValidForCategory(
       if (religion) {
         return religion === 'hindu';
       }
-      // Without explicit religion=hindu, only accept building=temple when Hindu evidence exists and non-Hindu signs are absent
       if (tags.building === 'temple') {
         const denomination = tags.denomination?.trim().toLowerCase() || '';
         const name = `${tags.name || ''} ${tags['name:en'] || ''}`.trim();
@@ -245,7 +557,6 @@ function isStrictlyValidForCategory(
       );
 
     case 'shopping_mall':
-      // Reject individual shops, supermarkets, convenience stores, or markets
       if (tags.shop && tags.shop !== 'mall') {
         return false;
       }
@@ -337,12 +648,21 @@ function normalizeWebsite(raw?: string): string | undefined {
   return `https://${trimmed}`;
 }
 
-function combineAbortSignals(
+function createTimedRequestSignal(
   externalSignal?: AbortSignal,
-  timeoutMs = 22000
-): { signal: AbortSignal; cleanup: () => void } {
+  timeoutMs = OVERPASS_TIMEOUT_MS
+): {
+  signal: AbortSignal;
+  didTimeout: () => boolean;
+  cleanup: () => void;
+} {
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   const onExternalAbort = () => controller.abort();
   if (externalSignal) {
@@ -355,11 +675,33 @@ function combineAbortSignals(
 
   return {
     signal: controller.signal,
+    didTimeout: () => timedOut,
     cleanup: () => {
       window.clearTimeout(timeoutId);
       externalSignal?.removeEventListener('abort', onExternalAbort);
     },
   };
+}
+
+function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+
+    const id = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+
+    const onAbort = () => {
+      window.clearTimeout(id);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function scorePlaceRichness(p: Place): number {
@@ -374,10 +716,6 @@ function scorePlaceRichness(p: Place): number {
   );
 }
 
-/**
- * Deduplicates places by OSM type+id AND collapses duplicate named entries
- * within ~300 m (e.g. a park or mall mapped as both a polygon way and a node).
- */
 function deduplicatePlaces(places: Place[]): Place[] {
   const result: Place[] = [];
 
@@ -402,7 +740,9 @@ function deduplicatePlaces(places: Place[]): Place[] {
 
     if (existingIdx === -1) {
       result.push(candidate);
-    } else if (scorePlaceRichness(candidate) > scorePlaceRichness(result[existingIdx])) {
+    } else if (
+      scorePlaceRichness(candidate) > scorePlaceRichness(result[existingIdx])
+    ) {
       result[existingIdx] = candidate;
     }
   }
@@ -410,8 +750,154 @@ function deduplicatePlaces(places: Place[]): Place[] {
   return result;
 }
 
+async function fetchSingleOverpassEndpoint(
+  endpoint: string,
+  query: string,
+  externalSignal?: AbortSignal
+): Promise<OverpassElement[]> {
+  const { signal, didTimeout, cleanup } = createTimedRequestSignal(
+    externalSignal,
+    OVERPASS_TIMEOUT_MS
+  );
+
+  try {
+    const body = new URLSearchParams({ data: query });
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        Accept: 'application/json',
+      },
+      body: body.toString(),
+      signal,
+    });
+
+    const payload = await parseSafeJsonResponse<OverpassJsonPayload>(
+      response,
+      'Overpass API'
+    );
+
+    if (
+      typeof payload.remark === 'string' &&
+      payload.remark.trim().length > 0 &&
+      (!Array.isArray(payload.elements) || payload.elements.length === 0)
+    ) {
+      logDevDiagnostic('Overpass JSON remark', payload.remark);
+      const lowerRemark = payload.remark.toLowerCase();
+      if (/timeout|timed out/.test(lowerRemark)) {
+        throw new ApiRequestError({
+          code: 'TIMEOUT',
+          retryable: true,
+          canSwitchEndpoint: true,
+          message:
+            'The location service is taking too long to respond. Please try again.',
+        });
+      }
+      if (/rate|too many|quota/.test(lowerRemark)) {
+        throw new ApiRequestError({
+          code: 'RATE_LIMITED',
+          retryable: false,
+          canSwitchEndpoint: false,
+          message:
+            'Too many searches have been made recently. Please wait a moment before trying again.',
+        });
+      }
+      throw new ApiRequestError({
+        code: 'SERVER_UNAVAILABLE',
+        retryable: true,
+        canSwitchEndpoint: true,
+        message:
+          'The nearby-place service is temporarily unavailable. Please try again shortly.',
+      });
+    }
+
+    return Array.isArray(payload.elements) ? payload.elements : [];
+  } catch (err: unknown) {
+    if (externalSignal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    if (didTimeout()) {
+      logDevDiagnostic('Overpass request timed out', endpoint);
+      throw new ApiRequestError({
+        code: 'TIMEOUT',
+        retryable: true,
+        canSwitchEndpoint: true,
+        message:
+          'The location service is taking too long to respond. Please try again.',
+      });
+    }
+
+    if (err instanceof ApiRequestError) {
+      throw err;
+    }
+
+    logDevDiagnostic('Overpass network failure', {
+      endpoint,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw new ApiRequestError({
+      code: 'NETWORK_ERROR',
+      retryable: true,
+      canSwitchEndpoint: true,
+      message:
+        'Unable to reach the nearby-place service. Please check your connection and try again.',
+    });
+  } finally {
+    cleanup();
+  }
+}
+
+/**
+ * Executes an Overpass request with bounded, policy-respecting retry & failover:
+ * - Never retries 400 (invalid query), 401/403 (access denied), or 429 (rate limit)
+ * - Never switches endpoints to bypass rate limits
+ * - Performs at most 1 delayed retry (on backup endpoint if configured) for transient errors
+ */
+async function executeOverpassWithSafeRetry(
+  query: string,
+  externalSignal?: AbortSignal
+): Promise<OverpassElement[]> {
+  const endpoints = OSM_CONFIG.overpassEndpoints;
+  const primaryEndpoint = endpoints[0] || DEFAULT_OVERPASS_PRIMARY;
+
+  try {
+    return await fetchSingleOverpassEndpoint(
+      primaryEndpoint,
+      query,
+      externalSignal
+    );
+  } catch (primaryErr: unknown) {
+    if (externalSignal?.aborted || (primaryErr as Error)?.name === 'AbortError') {
+      throw primaryErr;
+    }
+
+    if (
+      !(primaryErr instanceof ApiRequestError) ||
+      !primaryErr.retryable
+    ) {
+      throw primaryErr;
+    }
+
+    const secondaryEndpoint =
+      primaryErr.canSwitchEndpoint && endpoints.length > 1
+        ? endpoints[1]
+        : primaryEndpoint;
+
+    await delayWithAbort(TRANSIENT_RETRY_DELAY_MS, externalSignal);
+
+    return fetchSingleOverpassEndpoint(
+      secondaryEndpoint,
+      query,
+      externalSignal
+    );
+  }
+}
+
 /**
  * Fetches nearby or viewport-bounded places for one of the 6 categories via Overpass API.
+ * Never caches failed responses or fabricates fallback places.
  */
 export async function searchOverpassPlaces(
   options: {
@@ -460,53 +946,7 @@ export async function searchOverpassPlaces(
     bounds,
   });
 
-  let elements: OverpassElement[] = [];
-  let lastError: Error | null = null;
-
-  for (const endpoint of OSM_CONFIG.overpassEndpoints) {
-    const { signal, cleanup } = combineAbortSignals(externalSignal, 22000);
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        signal,
-      });
-
-      if (!response.ok) {
-        if (response.status === 429) {
-          throw new Error(
-            'Overpass API rate limit reached. Try again in a few seconds.'
-          );
-        }
-        if (response.status === 504 || response.status === 408) {
-          throw new Error(
-            'Overpass API timed out for this area. Try a smaller radius (1–5 km).'
-          );
-        }
-        throw new Error(`Overpass API returned HTTP ${response.status}.`);
-      }
-
-      const data = (await response.json()) as { elements?: OverpassElement[] };
-      elements = Array.isArray(data.elements) ? data.elements : [];
-      lastError = null;
-      break;
-    } catch (err: unknown) {
-      if (externalSignal?.aborted) {
-        throw err;
-      }
-      lastError =
-        err instanceof Error ? err : new Error('Overpass API request failed.');
-    } finally {
-      cleanup();
-    }
-  }
-
-  if (lastError && elements.length === 0) {
-    throw lastError;
-  }
+  const elements = await executeOverpassWithSafeRetry(query, externalSignal);
 
   const seenOsmObjects = new Set<string>();
   const rawMapped: Place[] = [];
@@ -678,7 +1118,10 @@ export async function searchNominatimExplicit(
     return nominatimSearchCache.get(cacheKey)!;
   }
 
-  const { signal, cleanup } = combineAbortSignals(externalSignal, 9000);
+  const { signal, didTimeout, cleanup } = createTimedRequestSignal(
+    externalSignal,
+    9000
+  );
   try {
     const url = `${OSM_CONFIG.nominatimEndpoint}/search?format=jsonv2&q=${encodeURIComponent(
       trimmed
@@ -689,12 +1132,12 @@ export async function searchNominatimExplicit(
       signal,
     });
 
-    if (!res.ok) {
-      throw new Error(`Nominatim search returned HTTP ${res.status}`);
-    }
+    const data = await parseSafeJsonResponse<NominatimSearchResult[]>(
+      res,
+      'Nominatim Search'
+    );
 
-    const data = (await res.json()) as NominatimSearchResult[];
-    const suggestions: AddressSuggestion[] = data
+    const suggestions: AddressSuggestion[] = (Array.isArray(data) ? data : [])
       .map((item) => {
         const lat = parseFloat(item.lat);
         const lng = parseFloat(item.lon);
@@ -724,6 +1167,21 @@ export async function searchNominatimExplicit(
 
     nominatimSearchCache.set(cacheKey, suggestions);
     return suggestions;
+  } catch (err: unknown) {
+    if (externalSignal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (didTimeout()) {
+      throw new ApiRequestError({
+        code: 'TIMEOUT',
+        message: 'Address search timed out. Please try again.',
+      });
+    }
+    if (err instanceof ApiRequestError) throw err;
+    throw new ApiRequestError({
+      code: 'NETWORK_ERROR',
+      message: 'Unable to reach Nominatim address search right now.',
+    });
   } finally {
     cleanup();
   }
@@ -739,16 +1197,18 @@ export async function reverseGeocodeNominatim(
     return reverseGeocodeCache.get(cacheKey) ?? null;
   }
 
-  const { signal, cleanup } = combineAbortSignals(externalSignal, 7000);
+  const { signal, cleanup } = createTimedRequestSignal(externalSignal, 7000);
   try {
     const url = `${OSM_CONFIG.nominatimEndpoint}/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16`;
     const res = await fetch(url, {
       headers: { Accept: 'application/json' },
       signal,
     });
-    if (!res.ok) return null;
+    const data = await parseSafeJsonResponse<NominatimSearchResult>(
+      res,
+      'Nominatim Reverse'
+    );
 
-    const data = (await res.json()) as NominatimSearchResult;
     const addr = data.address;
     const label = addr
       ? [
@@ -763,7 +1223,8 @@ export async function reverseGeocodeNominatim(
 
     reverseGeocodeCache.set(cacheKey, label || null);
     return label || null;
-  } catch {
+  } catch (err) {
+    logDevDiagnostic('Reverse geocoding skipped', err);
     return null;
   } finally {
     cleanup();
@@ -856,17 +1317,27 @@ export async function calculateOsrmDirections(
       ? 'bike'
       : 'driving';
 
-  const { signal, cleanup } = combineAbortSignals(externalSignal, 10000);
+  const { signal, didTimeout, cleanup } = createTimedRequestSignal(
+    externalSignal,
+    10000
+  );
   try {
     const url = `${OSM_CONFIG.osrmEndpoint}/route/v1/${profile}/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson&steps=true`;
-    const res = await fetch(url, { signal });
-    if (!res.ok) {
-      throw new Error(`OSRM routing returned HTTP ${res.status}`);
-    }
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal,
+    });
 
-    const data = (await res.json()) as OsrmRouteResponse;
+    const data = await parseSafeJsonResponse<OsrmRouteResponse>(
+      res,
+      'OSRM Routing'
+    );
+
     if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
-      throw new Error('No drivable/walkable route found between these coordinates.');
+      throw new ApiRequestError({
+        code: 'INVALID_RESPONSE',
+        message: 'No drivable/walkable route found between these coordinates.',
+      });
     }
 
     const route = data.routes[0];
@@ -899,6 +1370,22 @@ export async function calculateOsrmDirections(
       osmDirectionsUrl: getOsmDirectionsUrl(origin, destination, travelMode),
       geometry,
     };
+  } catch (err: unknown) {
+    if (externalSignal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (didTimeout()) {
+      throw new ApiRequestError({
+        code: 'TIMEOUT',
+        message:
+          'The routing service is taking too long to respond. Please try again.',
+      });
+    }
+    if (err instanceof ApiRequestError) throw err;
+    throw new ApiRequestError({
+      code: 'NETWORK_ERROR',
+      message: 'Unable to connect to the routing service right now.',
+    });
   } finally {
     cleanup();
   }

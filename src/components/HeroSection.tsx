@@ -175,9 +175,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       }
     } catch (err: unknown) {
       if ((err as Error)?.name !== 'AbortError') {
-        setSearchError(
-          'Unable to reach Nominatim search service right now. Please try again.'
-        );
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to reach Nominatim search service right now. Please try again.';
+        setSearchError(msg);
       }
     } finally {
       setIsSearchingNominatim(false);
