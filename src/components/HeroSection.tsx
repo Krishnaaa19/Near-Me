@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import { LocationCoords, PlaceCategory, SearchFilters, AutocompleteSuggestion } from '../types';
 import { PRESET_CITIES, parseSmartSearch } from '../utils/geoUtils';
-import { getAutocompleteSuggestions } from '../services/googleMapsService';
+import {
+  geocodeLocation,
+  getAutocompleteSuggestions,
+  resolveAutocompleteSuggestion,
+} from '../services/googleMapsService';
 
 interface HeroSectionProps {
   currentLocation: LocationCoords;
@@ -79,33 +83,32 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleSelectSuggestion = (suggestion: AutocompleteSuggestion) => {
+  const handleSelectSuggestion = async (suggestion: AutocompleteSuggestion) => {
     setSearchInput(suggestion.description);
     setShowSuggestions(false);
 
-    // Check if suggestion matches a preset city
-    const match = PRESET_CITIES.find(
-      (c) =>
-        suggestion.description.toLowerCase().includes(c.name.toLowerCase()) ||
-        c.coords.name?.toLowerCase().includes(suggestion.description.toLowerCase())
-    );
-
-    if (match) {
-      onLocationChange(match.coords);
-    } else {
-      // Parse smart search keywords if present
-      handleExecuteSearch(suggestion.description);
+    setIsSearchingSuggestions(true);
+    try {
+      const resolvedCoords = await resolveAutocompleteSuggestion(suggestion);
+      if (resolvedCoords) {
+        onLocationChange(resolvedCoords);
+        onSearchSubmit(suggestion.description);
+        return;
+      }
+    } finally {
+      setIsSearchingSuggestions(false);
     }
+
+    handleExecuteSearch(suggestion.description);
   };
 
-  const handleExecuteSearch = (queryToExecute?: string) => {
+  const handleExecuteSearch = async (queryToExecute?: string) => {
     const raw = queryToExecute || searchInput;
     if (!raw.trim()) return;
 
     setShowSuggestions(false);
     const parsed = parseSmartSearch(raw);
 
-    // If query contains a category keyword, update filters
     if (parsed.category) {
       onFilterChange({
         ...filters,
@@ -119,20 +122,29 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       });
     }
 
-    // Check if query specifies a city or landmark
-    if (parsed.locationQuery) {
-      const match = PRESET_CITIES.find((c) =>
-        parsed.locationQuery!.toLowerCase().includes(c.name.toLowerCase())
+    if (parsed.isNearMe) {
+      onRequestCurrentLocation();
+      onSearchSubmit(raw);
+      return;
+    }
+
+    const locationCandidate = parsed.locationQuery || (!parsed.category ? raw.trim() : '');
+    if (locationCandidate) {
+      const presetMatch = PRESET_CITIES.find((c) =>
+        locationCandidate.toLowerCase().includes(c.name.toLowerCase())
       );
-      if (match) {
-        onLocationChange(match.coords);
-      }
-    } else {
-      const cityMatch = PRESET_CITIES.find((c) =>
-        raw.toLowerCase().includes(c.name.toLowerCase())
-      );
-      if (cityMatch) {
-        onLocationChange(cityMatch.coords);
+      if (presetMatch) {
+        onLocationChange(presetMatch.coords);
+      } else {
+        setIsSearchingSuggestions(true);
+        try {
+          const geocoded = await geocodeLocation(locationCandidate);
+          if (geocoded) {
+            onLocationChange(geocoded);
+          }
+        } finally {
+          setIsSearchingSuggestions(false);
+        }
       }
     }
 
@@ -160,7 +172,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         </h1>
 
         <p className="max-w-2xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-400 mb-8 sm:mb-10 font-normal">
-          Explore sacred temples, top culinary gems, luxury hotels, and aesthetic cafes powered by Google Maps Platform and intelligent real-time discovery.
+          Explore sacred temples, top culinary gems, luxury hotels, and aesthetic cafes powered by live OpenStreetMap &amp; Google Maps APIs.
         </p>
 
         {/* Main Search Bar & Location Controls */}

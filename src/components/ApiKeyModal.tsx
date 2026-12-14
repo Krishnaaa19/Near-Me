@@ -12,11 +12,13 @@ import {
   Info
 } from 'lucide-react';
 import { storageService } from '../services/storageService';
+import { DataProvider } from '../types';
 
 interface ApiKeyModalProps {
   isOpen: boolean;
   onClose: () => void;
   isLiveGoogleMaps: boolean;
+  dataProvider: DataProvider;
   onKeyUpdated: () => void;
 }
 
@@ -24,13 +26,14 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
   isOpen,
   onClose,
   isLiveGoogleMaps,
+  dataProvider,
   onKeyUpdated,
 }) => {
-  if (!isOpen) return null;
-
   const [inputKey, setInputKey] = useState(storageService.getUserApiKey());
   const [copiedEnv, setCopiedEnv] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+
+  if (!isOpen) return null;
 
   const envKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
   const hasEnvKey = !!(envKey && envKey.length > 10 && !envKey.includes('your_google_maps_api_key'));
@@ -95,12 +98,12 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
           {/* Status Banner */}
           <div
             className={`p-4 rounded-2xl border flex items-start gap-3.5 ${
-              isLiveGoogleMaps
+              isLiveGoogleMaps || dataProvider === 'osm'
                 ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
                 : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
             }`}
           >
-            {isLiveGoogleMaps ? (
+            {isLiveGoogleMaps || dataProvider === 'osm' ? (
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
             ) : (
               <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
@@ -109,12 +112,16 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
               <p className="font-bold text-sm">
                 {isLiveGoogleMaps
                   ? 'Live Google Maps Platform Active'
-                  : 'Currently Operating in Interactive Curated Mode'}
+                  : dataProvider === 'osm'
+                  ? 'Live OpenStreetMap APIs Active (No Key Required)'
+                  : 'Operating in Offline Curated Fallback Mode'}
               </p>
               <p className="mt-0.5 opacity-90">
                 {isLiveGoogleMaps
-                  ? 'Your application is connected to Google Maps Platform. Nearby searches query the live Google Places database in real time.'
-                  : 'Without an API key, NearMe provides a curated dataset for major cities and interactive simulation so you can preview all UI features and flows seamlessly.'}
+                  ? 'Your application is connected to Google Maps Platform. Nearby searches, autocomplete, details, and routing query Google APIs in real time.'
+                  : dataProvider === 'osm'
+                  ? 'Live OpenStreetMap Nominatim (geocoding), Overpass API (places), OSRM (turn-by-turn routing), and Leaflet maps are active out-of-the-box. Add a Google Maps key below anytime to upgrade to Google Places & Reviews.'
+                  : 'Live map APIs could not be reached right now, so NearMe is serving its curated dataset seamlessly.'}
               </p>
             </div>
           </div>

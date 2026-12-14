@@ -29,13 +29,12 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
   origin,
   destinationPlace,
 }) => {
-  if (!isOpen || !destinationPlace) return null;
-
   const [travelMode, setTravelMode] = useState<'DRIVING' | 'WALKING' | 'TRANSIT' | 'BICYCLING'>('DRIVING');
   const [directions, setDirections] = useState<RouteDirections | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
+    if (!isOpen || !destinationPlace) return;
     let isCancelled = false;
     setIsLoading(true);
 
@@ -54,7 +53,9 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [origin, destinationPlace, travelMode]);
+  }, [isOpen, origin, destinationPlace, travelMode]);
+
+  if (!isOpen || !destinationPlace) return null;
 
   const modes: Array<{
     id: 'DRIVING' | 'WALKING' | 'TRANSIT' | 'BICYCLING';
@@ -183,9 +184,18 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
 
                 {/* Step by Step list */}
                 <div>
-                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2.5">
-                    Turn-by-Turn Guide
-                  </h4>
+                  <div className="flex items-center justify-between mb-2.5">
+                    <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      Turn-by-Turn Guide
+                    </h4>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">
+                      {directions.provider === 'google'
+                        ? 'Google Directions'
+                        : directions.provider === 'osm'
+                        ? 'OSRM Live Routing'
+                        : 'Estimated Route'}
+                    </span>
+                  </div>
                   <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                     {directions.steps.map((step, idx) => (
                       <div

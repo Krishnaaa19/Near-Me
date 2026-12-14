@@ -67,3 +67,17 @@
 .user-location-pin {
   animation: user-pulse 2s infinite;
 }
+
+/* Keep Leaflet controls & attribution layered cleanly beneath app floating bars & modals */
+.leaflet-container {
+  font-family: inherit;
+  z-index: 0;
+}
+.leaflet-top,
+.leaflet-bottom {
+  z-index: 20 !important;
+}
+.leaflet-div-icon {
+  background: transparent;
+  border: none;
+}

@@ -12,18 +12,20 @@ import { ApiKeyModal } from './components/ApiKeyModal';
 import { Toast, ToastMessage } from './components/Toast';
 import { Footer } from './components/Footer';
 
-import { 
-  Place, 
-  PlaceCategory, 
-  LocationCoords, 
-  SearchFilters, 
-  ActiveNavTab 
+import {
+  Place,
+  PlaceCategory,
+  LocationCoords,
+  SearchFilters,
+  ActiveNavTab,
+  DataProvider,
 } from './types';
 import { PRESET_CITIES } from './utils/geoUtils';
-import { 
-  loadGoogleMaps, 
-  searchNearbyPlaces, 
-  isGoogleMapsReady 
+import {
+  loadGoogleMaps,
+  searchNearbyPlaces,
+  isGoogleMapsReady,
+  reverseGeocodeLocation,
 } from './services/googleMapsService';
 import { storageService } from './services/storageService';
 
@@ -54,6 +56,7 @@ export const App: React.FC = () => {
   const [places, setPlaces] = useState<Place[]>([]);
   const [isLoadingPlaces, setIsLoadingPlaces] = useState<boolean>(true);
   const [isLiveGoogleMaps, setIsLiveGoogleMaps] = useState<boolean>(false);
+  const [dataProvider, setDataProvider] = useState<DataProvider>('osm');
 
   // Modals & Selected states
   const [selectedPlace, setSelectedPlace] = useState<Place | null>(null);
@@ -105,6 +108,7 @@ export const App: React.FC = () => {
     try {
       const res = await searchNearbyPlaces(currentLocation, filters);
       setPlaces(res.places);
+      setDataProvider(res.provider);
       setIsLiveGoogleMaps(res.isLiveGoogleData || isGoogleMapsReady());
     } catch (err) {
       console.error('Failed to search places', err);
@@ -127,15 +131,22 @@ export const App: React.FC = () => {
 
     setIsLocating(true);
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         setIsLocating(false);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const resolvedName = await reverseGeocodeLocation(lat, lng);
         const newCoords: LocationCoords = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          name: 'My GPS Location',
+          lat,
+          lng,
+          name: resolvedName || 'My GPS Location',
         };
         setCurrentLocation(newCoords);
-        addToast('success', 'Location Detected', 'Discovered places around your current GPS coordinates.');
+        addToast(
+          'success',
+          'Location Detected',
+          `Discovered places around ${newCoords.name}.`
+        );
       },
       (error) => {
         setIsLocating(false);
@@ -224,6 +235,7 @@ export const App: React.FC = () => {
         onToggleTheme={toggleTheme}
         onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
         isLiveGoogleMaps={isLiveGoogleMaps}
+        dataProvider={dataProvider}
       />
 
       {/* Main Content Area */}
@@ -277,6 +289,7 @@ export const App: React.FC = () => {
                 onRecenter={handleRecenter}
                 filters={filters}
                 isLiveGoogleMaps={isLiveGoogleMaps}
+                dataProvider={dataProvider}
                 onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
                 mapLayout={mapLayout}
                 onLayoutChange={setMapLayout}
@@ -397,6 +410,7 @@ export const App: React.FC = () => {
               onRecenter={handleRecenter}
               filters={filters}
               isLiveGoogleMaps={isLiveGoogleMaps}
+              dataProvider={dataProvider}
               onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
               mapLayout="map-only"
               onLayoutChange={setMapLayout}
@@ -470,6 +484,7 @@ export const App: React.FC = () => {
         isOpen={apiKeyModalOpen}
         onClose={() => setApiKeyModalOpen(false)}
         isLiveGoogleMaps={isLiveGoogleMaps}
+        dataProvider={dataProvider}
         onKeyUpdated={() => {
           loadGoogleMaps().then((loaded) => {
             setIsLiveGoogleMaps(loaded);

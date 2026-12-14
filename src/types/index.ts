@@ -15,6 +15,8 @@ export interface PlaceReview {
   avatar?: string;
 }
 
+export type DataProvider = 'google' | 'osm' | 'curated';
+
 export interface Place {
   id: string;
   name: string;
@@ -37,6 +39,8 @@ export interface Place {
   amenities?: string[]; // E.g., "Free Wi-Fi", "Parking", "AC", "Darshan Queue"
   googleMapsUrl: string;
   isFavorite?: boolean;
+  dataSource?: DataProvider;
+  placeId?: string;
 }
 
 export interface SearchFilters {
@@ -65,6 +69,8 @@ export interface RouteDirections {
     duration: string;
   }>;
   googleMapsUrl: string;
+  provider?: DataProvider;
+  geometry?: Array<[number, number]>;
 }
 
 export interface AutocompleteSuggestion {
@@ -72,4 +78,6 @@ export interface AutocompleteSuggestion {
   placeId: string;
   mainText: string;
   secondaryText: string;
+  coords?: LocationCoords;
+  source?: 'google' | 'osm' | 'preset';
 }

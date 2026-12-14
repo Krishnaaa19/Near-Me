@@ -1,22 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { 
-  MapPin, 
-  Navigation, 
-  Maximize2, 
-  Minimize2, 
-  Layers, 
-  Crosshair, 
-  ExternalLink, 
-  Info,
+import L from 'leaflet';
+import {
+  Crosshair,
+  ExternalLink,
+  Layers,
   Compass,
-  Star,
-  Clock,
+  Route,
   Sparkles,
-  Route
+  Star,
 } from 'lucide-react';
-import { LocationCoords, Place, PlaceCategory, SearchFilters } from '../types';
+import {
+  DataProvider,
+  LocationCoords,
+  Place,
+  PlaceCategory,
+  SearchFilters,
+} from '../types';
 import { isGoogleMapsReady } from '../services/googleMapsService';
-import { formatDistance, formatPriceLevel, getGoogleMapsUrl } from '../utils/geoUtils';
+import { formatDistance, formatPriceLevel } from '../utils/geoUtils';
 
 interface MapSectionProps {
   currentLocation: LocationCoords;
@@ -28,10 +29,33 @@ interface MapSectionProps {
   onRecenter: () => void;
   filters: SearchFilters;
   isLiveGoogleMaps: boolean;
+  dataProvider: DataProvider;
   onOpenApiKeyModal: () => void;
   mapLayout: 'split' | 'map-only' | 'grid-only';
   onLayoutChange: (layout: 'split' | 'map-only' | 'grid-only') => void;
 }
+
+function getZoomForRadius(radiusMeters: number): number {
+  if (radiusMeters <= 1000) return 15;
+  if (radiusMeters <= 2000) return 14;
+  if (radiusMeters <= 5000) return 13;
+  if (radiusMeters <= 10000) return 12;
+  return 11;
+}
+
+const CATEGORY_COLORS: Record<PlaceCategory, string> = {
+  temple: '#ea580c',
+  restaurant: '#dc2626',
+  hotel: '#2563eb',
+  cafe: '#16a34a',
+};
+
+const CATEGORY_EMOJIS: Record<PlaceCategory, string> = {
+  temple: '🛕',
+  restaurant: '🍽️',
+  hotel: '🏨',
+  cafe: '☕',
+};
 
 export const MapSection: React.FC<MapSectionProps> = ({
   currentLocation,
@@ -43,133 +67,289 @@ export const MapSection: React.FC<MapSectionProps> = ({
   onRecenter,
   filters,
   isLiveGoogleMaps,
+  dataProvider,
   onOpenApiKeyModal,
-  mapLayout,
-  onLayoutChange,
 }) => {
-  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const googleContainerRef = useRef<HTMLDivElement>(null);
   const googleMapRef = useRef<google.maps.Map | null>(null);
-  const markersRef = useRef<google.maps.Marker[]>([]);
-  const userMarkerRef = useRef<google.maps.Marker | null>(null);
-  const circleRef = useRef<google.maps.Circle | null>(null);
+  const googleMarkersRef = useRef<google.maps.Marker[]>([]);
+  const googleUserMarkerRef = useRef<google.maps.Marker | null>(null);
+  const googleCircleRef = useRef<google.maps.Circle | null>(null);
+
+  const leafletContainerRef = useRef<HTMLDivElement>(null);
+  const leafletMapRef = useRef<L.Map | null>(null);
+  const leafletTileLayerRef = useRef<L.TileLayer | null>(null);
+  const leafletMarkersLayerRef = useRef<L.LayerGroup | null>(null);
 
   const [mapType, setMapType] = useState<'roadmap' | 'satellite'>('roadmap');
-  const [zoomLevel, setZoomLevel] = useState<number>(14);
 
-  // Initialize or update live Google Map if API is available
+  // Google Maps lifecycle when API key is active
   useEffect(() => {
-    if (!mapContainerRef.current) return;
+    if (!isLiveGoogleMaps) {
+      googleMarkersRef.current.forEach((m) => m.setMap(null));
+      googleMarkersRef.current = [];
+      googleUserMarkerRef.current?.setMap(null);
+      googleCircleRef.current?.setMap(null);
+      googleMapRef.current = null;
+      return;
+    }
 
-    if (isGoogleMapsReady() && (window as any).google?.maps) {
-      if (!googleMapRef.current) {
-        googleMapRef.current = new google.maps.Map(mapContainerRef.current, {
-          center: { lat: currentLocation.lat, lng: currentLocation.lng },
-          zoom: 14,
-          mapTypeId: mapType,
-          disableDefaultUI: false,
-          zoomControl: true,
-          streetViewControl: true,
-          mapTypeControl: false,
-          fullscreenControl: false,
-          styles: [
-            {
-              featureType: 'poi',
-              elementType: 'labels',
-              stylers: [{ visibility: 'on' }],
-            },
-          ],
-        });
-      } else {
-        googleMapRef.current.panTo({
-          lat: currentLocation.lat,
-          lng: currentLocation.lng,
-        });
-      }
+    if (!googleContainerRef.current || !isGoogleMapsReady() || !(window as any).google?.maps) {
+      return;
+    }
 
-      // Draw or update search radius circle
-      if (circleRef.current) {
-        circleRef.current.setMap(null);
-      }
-      circleRef.current = new google.maps.Circle({
-        strokeColor: '#6366f1',
-        strokeOpacity: 0.6,
-        strokeWeight: 1.5,
-        fillColor: '#818cf8',
-        fillOpacity: 0.08,
-        map: googleMapRef.current,
+    const zoom = getZoomForRadius(filters.radius || 5000);
+
+    if (!googleMapRef.current) {
+      googleMapRef.current = new google.maps.Map(googleContainerRef.current, {
         center: { lat: currentLocation.lat, lng: currentLocation.lng },
-        radius: filters.radius || 5000,
+        zoom,
+        mapTypeId: mapType,
+        disableDefaultUI: false,
+        zoomControl: true,
+        streetViewControl: true,
+        mapTypeControl: false,
+        fullscreenControl: false,
+        styles: [
+          {
+            featureType: 'poi',
+            elementType: 'labels',
+            stylers: [{ visibility: 'on' }],
+          },
+        ],
       });
+    } else {
+      googleMapRef.current.panTo({
+        lat: currentLocation.lat,
+        lng: currentLocation.lng,
+      });
+      googleMapRef.current.setZoom(zoom);
+    }
 
-      // Clear existing markers
-      markersRef.current.forEach((m) => m.setMap(null));
-      markersRef.current = [];
+    if (googleCircleRef.current) {
+      googleCircleRef.current.setMap(null);
+    }
+    googleCircleRef.current = new google.maps.Circle({
+      strokeColor: '#6366f1',
+      strokeOpacity: 0.6,
+      strokeWeight: 1.5,
+      fillColor: '#818cf8',
+      fillOpacity: 0.08,
+      map: googleMapRef.current,
+      center: { lat: currentLocation.lat, lng: currentLocation.lng },
+      radius: filters.radius || 5000,
+    });
 
-      // Place user marker
-      if (userMarkerRef.current) userMarkerRef.current.setMap(null);
-      userMarkerRef.current = new google.maps.Marker({
-        position: { lat: currentLocation.lat, lng: currentLocation.lng },
+    googleMarkersRef.current.forEach((m) => m.setMap(null));
+    googleMarkersRef.current = [];
+
+    if (googleUserMarkerRef.current) googleUserMarkerRef.current.setMap(null);
+    googleUserMarkerRef.current = new google.maps.Marker({
+      position: { lat: currentLocation.lat, lng: currentLocation.lng },
+      map: googleMapRef.current,
+      title: 'Search Center',
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 9,
+        fillColor: '#4f46e5',
+        fillOpacity: 1,
+        strokeColor: '#ffffff',
+        strokeWeight: 3,
+      },
+    });
+
+    places.forEach((p) => {
+      const marker = new google.maps.Marker({
+        position: { lat: p.location.lat, lng: p.location.lng },
         map: googleMapRef.current,
-        title: 'You are here',
+        title: p.name,
         icon: {
-          path: google.maps.SymbolPath.CIRCLE,
-          scale: 9,
-          fillColor: '#4f46e5',
+          path: 'M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z',
+          fillColor: CATEGORY_COLORS[p.category] || '#4f46e5',
           fillOpacity: 1,
           strokeColor: '#ffffff',
-          strokeWeight: 3,
+          strokeWeight: 1.5,
+          scale: selectedPlace?.id === p.id ? 2.0 : 1.6,
+          anchor: new google.maps.Point(12, 24),
         },
       });
 
-      // Category marker colors
-      const categoryColors: Record<PlaceCategory, string> = {
-        temple: '#ea580c',
-        restaurant: '#dc2626',
-        hotel: '#2563eb',
-        cafe: '#16a34a',
-      };
-
-      // Place markers for nearby spots
-      places.forEach((p) => {
-        const marker = new google.maps.Marker({
-          position: { lat: p.location.lat, lng: p.location.lng },
-          map: googleMapRef.current,
-          title: p.name,
-          icon: {
-            path: 'M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z',
-            fillColor: categoryColors[p.category] || '#4f46e5',
-            fillOpacity: 1,
-            strokeColor: '#ffffff',
-            strokeWeight: 1.5,
-            scale: 1.6,
-            anchor: new google.maps.Point(12, 24),
-          },
+      marker.addListener('click', () => {
+        onSelectPlace(p);
+        googleMapRef.current?.panTo({
+          lat: p.location.lat,
+          lng: p.location.lng,
         });
-
-        marker.addListener('click', () => {
-          onSelectPlace(p);
-          if (googleMapRef.current) {
-            googleMapRef.current.panTo({ lat: p.location.lat, lng: p.location.lng });
-          }
-        });
-
-        markersRef.current.push(marker);
       });
-    }
-  }, [currentLocation, places, isLiveGoogleMaps, filters.radius]);
 
-  // Handle selected place centering
+      googleMarkersRef.current.push(marker);
+    });
+  }, [currentLocation, places, isLiveGoogleMaps, filters.radius, selectedPlace?.id]);
+
+  // Leaflet OpenStreetMap lifecycle when Google Maps is not active
   useEffect(() => {
-    if (selectedPlace && googleMapRef.current) {
+    if (isLiveGoogleMaps) {
+      if (leafletMapRef.current) {
+        leafletMapRef.current.remove();
+        leafletMapRef.current = null;
+        leafletTileLayerRef.current = null;
+        leafletMarkersLayerRef.current = null;
+      }
+      return;
+    }
+
+    if (!leafletContainerRef.current) return;
+
+    const zoom = getZoomForRadius(filters.radius || 5000);
+
+    if (!leafletMapRef.current) {
+      const map = L.map(leafletContainerRef.current, {
+        center: [currentLocation.lat, currentLocation.lng],
+        zoom,
+        zoomControl: false,
+      });
+
+      L.control.zoom({ position: 'bottomright' }).addTo(map);
+      leafletMarkersLayerRef.current = L.layerGroup().addTo(map);
+      leafletMapRef.current = map;
+    } else {
+      leafletMapRef.current.setView(
+        [currentLocation.lat, currentLocation.lng],
+        zoom,
+        { animate: true }
+      );
+    }
+
+    // Update tile layer for roadmap vs satellite
+    if (leafletTileLayerRef.current) {
+      leafletTileLayerRef.current.remove();
+    }
+    const tileUrl =
+      mapType === 'satellite'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+    const attribution =
+      mapType === 'satellite'
+        ? 'Imagery &copy; Esri'
+        : '&copy; OpenStreetMap contributors';
+
+    leafletTileLayerRef.current = L.tileLayer(tileUrl, {
+      attribution,
+        maxZoom: 19,
+      }
+    ).addTo(leafletMapRef.current);
+
+    // Clear & re-render radius circle, user pin, and place markers
+    const layerGroup = leafletMarkersLayerRef.current;
+    if (!layerGroup) return;
+    layerGroup.clearLayers();
+
+    L.circle([currentLocation.lat, currentLocation.lng], {
+      radius: filters.radius || 5000,
+      color: '#6366f1',
+      weight: 1.5,
+      opacity: 0.6,
+      fillColor: '#818cf8',
+      fillOpacity: 0.08,
+    }).addTo(layerGroup);
+
+    const userIcon = L.divIcon({
+      className: 'leaflet-user-pin',
+      html: `<div style="width:18px;height:18px;border-radius:9999px;background:#4f46e5;border:3px solid #fff;box-shadow:0 0 0 6px rgba(79,70,229,0.28);"></div>`,
+      iconSize: [18, 18],
+      iconAnchor: [9, 9],
+    });
+    L.marker([currentLocation.lat, currentLocation.lng], {
+      icon: userIcon,
+      zIndexOffset: 500,
+    })
+      .bindTooltip('Search Center', { direction: 'top' })
+      .addTo(layerGroup);
+
+    places.forEach((p) => {
+      const isSelected = selectedPlace?.id === p.id;
+      const color = CATEGORY_COLORS[p.category] || '#4f46e5';
+      const emoji = CATEGORY_EMOJIS[p.category] || '📍';
+
+      const pinIcon = L.divIcon({
+        className: 'leaflet-place-pin',
+        html: `<div style="
+          display:inline-flex;
+          align-items:center;
+          gap:4px;
+          padding:${isSelected ? '5px 10px' : '3px 8px'};
+          border-radius:9999px;
+          background:${isSelected ? '#0f172a' : color};
+          color:#ffffff;
+          border:2px solid #ffffff;
+          box-shadow:0 4px 12px rgba(15,23,42,0.32);
+          font-size:11px;
+          font-weight:700;
+          white-space:nowrap;
+          transform:translate(-50%,-100%);
+        ">
+          <span>${emoji}</span>
+          <span style="max-width:110px;overflow:hidden;text-overflow:ellipsis;">${p.name.replace(
+            /</g,
+            '&lt;'
+          )}</span>
+        </div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+
+      const marker = L.marker([p.location.lat, p.location.lng], {
+        icon: pinIcon,
+        zIndexOffset: isSelected ? 900 : 100,
+      });
+
+      marker.on('click', () => {
+        onSelectPlace(p);
+        leafletMapRef.current?.panTo([p.location.lat, p.location.lng], {
+          animate: true,
+        });
+      });
+
+      marker.addTo(layerGroup);
+    });
+  }, [
+    currentLocation,
+    places,
+    isLiveGoogleMaps,
+    filters.radius,
+    mapType,
+    selectedPlace?.id,
+  ]);
+
+  // Cleanup Leaflet on unmount
+  useEffect(() => {
+    return () => {
+      if (leafletMapRef.current) {
+        leafletMapRef.current.remove();
+        leafletMapRef.current = null;
+      }
+    };
+  }, []);
+
+  // Center active map when selectedPlace changes
+  useEffect(() => {
+    if (!selectedPlace) return;
+    if (isLiveGoogleMaps && googleMapRef.current) {
       googleMapRef.current.panTo({
         lat: selectedPlace.location.lat,
         lng: selectedPlace.location.lng,
       });
       googleMapRef.current.setZoom(16);
+    } else if (!isLiveGoogleMaps && leafletMapRef.current) {
+      leafletMapRef.current.setView(
+        [selectedPlace.location.lat, selectedPlace.location.lng],
+        16,
+        { animate: true }
+      );
     }
-  }, [selectedPlace]);
+  }, [selectedPlace, isLiveGoogleMaps]);
 
-  // Handle Map Type change
   const handleToggleMapType = () => {
     const nextType = mapType === 'roadmap' ? 'satellite' : 'roadmap';
     setMapType(nextType);
@@ -178,145 +358,74 @@ export const MapSection: React.FC<MapSectionProps> = ({
     }
   };
 
-  const getCategoryEmoji = (cat: PlaceCategory) => {
-    switch (cat) {
-      case 'temple': return '🛕';
-      case 'restaurant': return '🍽️';
-      case 'hotel': return '🏨';
-      case 'cafe': return '☕';
-    }
-  };
-
-  const getCategoryColor = (cat: PlaceCategory) => {
-    switch (cat) {
-      case 'temple': return 'bg-amber-500 text-white';
-      case 'restaurant': return 'bg-rose-500 text-white';
-      case 'hotel': return 'bg-blue-600 text-white';
-      case 'cafe': return 'bg-emerald-600 text-white';
-    }
-  };
+  const providerBadge =
+    dataProvider === 'google'
+      ? 'Google Maps'
+      : dataProvider === 'osm'
+      ? 'OSM Live'
+      : 'Curated';
 
   return (
-    <div className="relative w-full h-[450px] sm:h-[550px] lg:h-[600px] rounded-2xl overflow-hidden shadow-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 group">
-      {/* Real Google Maps Container */}
-      <div ref={mapContainerRef} className="w-full h-full z-0" />
+    <div
+      id="map-view-section"
+      className="relative w-full h-[450px] sm:h-[550px] lg:h-[600px] rounded-2xl overflow-hidden shadow-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 group"
+    >
+      {/* Google Maps Container */}
+      <div
+        ref={googleContainerRef}
+        className={`w-full h-full z-0 ${isLiveGoogleMaps ? 'block' : 'hidden'}`}
+      />
 
-      {/* Stylized Vector Simulation Map for when Google API key is pending or loading */}
-      {!isLiveGoogleMaps && (
-        <div className="absolute inset-0 w-full h-full bg-[#f8fafc] dark:bg-[#090d16] overflow-hidden pointer-events-auto">
-          {/* Subtle grid pattern */}
-          <div
-            className="absolute inset-0 opacity-[0.4] dark:opacity-[0.2]"
-            style={{
-              backgroundImage: `radial-gradient(circle, #94a3b8 1px, transparent 1px)`,
-              backgroundSize: '28px 28px',
-            }}
-          />
+      {/* Interactive OpenStreetMap (Leaflet) Container */}
+      <div
+        ref={leafletContainerRef}
+        className={`w-full h-full z-0 ${isLiveGoogleMaps ? 'hidden' : 'block'}`}
+      />
 
-          {/* Road-like decorative vector curves */}
-          <svg className="absolute inset-0 w-full h-full opacity-30 dark:opacity-20 pointer-events-none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M-50,200 Q200,100 500,280 T1000,220 T1500,350" fill="none" stroke="#64748b" strokeWidth="12" strokeLinecap="round" />
-            <path d="M200,-50 Q300,300 450,500 T800,800" fill="none" stroke="#94a3b8" strokeWidth="8" strokeDasharray="6 6" />
-            <path d="M700,50 Q600,250 850,450 T1200,600" fill="none" stroke="#64748b" strokeWidth="10" />
-          </svg>
-
-          {/* Interactive Radius Circle Graphic */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] sm:w-[460px] h-[340px] sm:h-[460px] rounded-full border border-indigo-400/40 bg-indigo-500/5 animate-pulse-subtle pointer-events-none flex items-center justify-center">
-            <span className="absolute bottom-2 text-[10px] font-semibold text-indigo-500/80 uppercase tracking-widest">
-              Search Radius: {(filters.radius / 1000)} km
-            </span>
-          </div>
-
-          {/* Center User Pin */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none">
-            <div className="w-5 h-5 rounded-full bg-indigo-600 border-2 border-white dark:border-slate-900 shadow-md user-location-pin" />
-            <span className="mt-1 px-2 py-0.5 rounded-full bg-slate-900/90 text-white text-[10px] font-bold shadow-sm backdrop-blur-sm">
-              You Are Here
-            </span>
-          </div>
-
-          {/* Markers scattered realistically relative to center */}
-          {places.map((place, idx) => {
-            const isSelected = selectedPlace?.id === place.id;
-            // Project delta coordinates into UI percentage offset
-            const deltaLat = place.location.lat - currentLocation.lat;
-            const deltaLng = place.location.lng - currentLocation.lng;
-            const leftPct = 50 + deltaLng * 1200;
-            const topPct = 50 - deltaLat * 1200;
-
-            // Clamping inside view
-            const clampedLeft = Math.max(10, Math.min(90, leftPct));
-            const clampedTop = Math.max(12, Math.min(88, topPct));
-
-            return (
-              <div
-                key={place.id}
-                style={{ left: `${clampedLeft}%`, top: `${clampedTop}%` }}
-                className="absolute z-20 -translate-x-1/2 -translate-y-full cursor-pointer transition-transform duration-200 hover:scale-125"
-                onClick={() => onSelectPlace(place)}
-              >
-                <div
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full shadow-lg border-2 transition-all ${
-                    isSelected
-                      ? 'ring-4 ring-indigo-500/40 scale-110 border-white bg-slate-900 text-white z-30'
-                      : 'border-white dark:border-slate-900 ' + getCategoryColor(place.category)
-                  }`}
-                >
-                  <span className="text-xs">{getCategoryEmoji(place.category)}</span>
-                  <span className="text-xs font-bold whitespace-nowrap max-w-[120px] truncate">
-                    {place.name}
-                  </span>
-                </div>
-                {/* Pin pointer triangle */}
-                <div className="w-2.5 h-2.5 mx-auto -mt-1 rotate-45 bg-current border-r border-b border-white" />
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Top Floating Bar: Controls & API Key Notice */}
+      {/* Top Floating Bar */}
       <div className="absolute top-4 left-4 right-4 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        {/* Left Notice pill */}
         <div className="pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-xl glass-panel shadow-md border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300">
           <Compass className="w-4 h-4 text-indigo-600 animate-spin-slow" />
-          <span>{places.length} markers displayed</span>
+          <span>{places.length} markers</span>
           <span className="text-slate-300 dark:text-slate-700">|</span>
           <span className="text-slate-500 dark:text-slate-400">
-            {currentLocation.name ? currentLocation.name.split(',')[0] : 'Current Location'}
+            {currentLocation.name
+              ? currentLocation.name.split(',')[0]
+              : 'Current Location'}
+          </span>
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+            {providerBadge}
           </span>
         </div>
 
-        {/* Right Floating Actions */}
         <div className="pointer-events-auto flex items-center gap-2">
-          {/* Recenter Button */}
           <button
             onClick={onRecenter}
             className="p-2.5 rounded-xl glass-panel shadow-md border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:text-indigo-600 hover:bg-white dark:hover:bg-slate-800 transition-all"
-            title="Recenter on My Location"
+            title="Recenter on Search Location"
           >
             <Crosshair className="w-4 h-4" />
           </button>
 
-          {/* Map Layer Satellite Toggle */}
           <button
             onClick={handleToggleMapType}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl glass-panel shadow-md border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 transition-all"
             title="Toggle Map Type"
           >
             <Layers className="w-4 h-4 text-indigo-500" />
-            <span className="capitalize">{mapType === 'roadmap' ? 'Satellite' : 'Map'}</span>
+            <span className="capitalize">
+              {mapType === 'roadmap' ? 'Satellite' : 'Map'}
+            </span>
           </button>
 
-          {/* Google Maps API Settings button */}
           {!isLiveGoogleMaps && (
             <button
               onClick={onOpenApiKeyModal}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white shadow-md text-xs font-bold transition-all"
-              title="Configure Google Maps API Key"
+              title="Optionally connect Google Maps API Key"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Enable Google Maps</span>
+              <span>Google API Key</span>
             </button>
           )}
         </div>
@@ -361,7 +470,6 @@ export const MapSection: React.FC<MapSectionProps> = ({
               </div>
             </div>
 
-            {/* Action buttons on the selected card */}
             <div className="mt-3.5 pt-3 border-t border-slate-200/60 dark:border-slate-800 flex items-center justify-between gap-2">
               <button
                 onClick={() => onRequestDetails(selectedPlace)}

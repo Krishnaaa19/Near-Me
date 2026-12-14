@@ -13,7 +13,7 @@ import {
   CheckCircle2,
   Sparkles
 } from 'lucide-react';
-import { ActiveNavTab } from '../types';
+import { ActiveNavTab, DataProvider } from '../types';
 
 interface NavbarProps {
   activeTab: ActiveNavTab;
@@ -23,6 +23,7 @@ interface NavbarProps {
   onToggleTheme: () => void;
   onOpenApiKeyModal: () => void;
   isLiveGoogleMaps: boolean;
+  dataProvider: DataProvider;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -33,6 +34,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleTheme,
   onOpenApiKeyModal,
   isLiveGoogleMaps,
+  dataProvider,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -112,20 +114,25 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Right Action Buttons */}
           <div className="flex items-center gap-2">
-            {/* Google Maps API Status / Setup button */}
+            {/* Live API Status / Setup button */}
             <button
               onClick={onOpenApiKeyModal}
               className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                isLiveGoogleMaps
+                isLiveGoogleMaps || dataProvider === 'osm'
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 hover:bg-emerald-100'
                   : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 hover:bg-slate-200'
               }`}
-              title="Google Maps Platform API Status & Configuration"
+              title="Maps & Places API Status & Configuration"
             >
               {isLiveGoogleMaps ? (
                 <>
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                   <span>Google Maps Live</span>
+                </>
+              ) : dataProvider === 'osm' ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>OSM Live API</span>
                 </>
               ) : (
                 <>
