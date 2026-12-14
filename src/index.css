@@ -68,10 +68,15 @@
   animation: user-pulse 2s infinite;
 }
 
-/* Keep Leaflet controls & attribution layered cleanly beneath app floating bars & modals */
+/* Keep Leaflet controls, tiles & attribution layered cleanly without Tailwind conflicts */
 .leaflet-container {
   font-family: inherit;
   z-index: 0;
+}
+.leaflet-container img.leaflet-tile,
+.leaflet-container img.leaflet-marker-icon {
+  max-width: none !important;
+  max-height: none !important;
 }
 .leaflet-top,
 .leaflet-bottom {
@@ -80,4 +85,12 @@
 .leaflet-div-icon {
   background: transparent;
   border: none;
+}
+.leaflet-popup-content-wrapper {
+  border-radius: 0.875rem;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.2);
+}
+.leaflet-popup-content {
+  margin: 12px 14px;
+  font-family: inherit;
 }

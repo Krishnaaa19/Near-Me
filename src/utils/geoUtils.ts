@@ -1,7 +1,7 @@
-import { LocationCoords, PlaceCategory } from '../types';
+import { LocationCoords, OsmElementType, PlaceCategory, TravelMode } from '../types';
 
 /**
- * Calculates the great circle distance between two points in kilometers using Haversine formula
+ * Calculates the great circle distance between two points in kilometers using the Haversine formula.
  */
 export function calculateDistanceKm(
   lat1: number,
@@ -9,7 +9,7 @@ export function calculateDistanceKm(
   lat2: number,
   lon2: number
 ): number {
-  const R = 6371; // Earth's radius in km
+  const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
   const a =
@@ -19,44 +19,48 @@ export function calculateDistanceKm(
       Math.sin(dLon / 2) *
       Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  const d = R * c;
-  return Math.round(d * 10) / 10; // Round to 1 decimal place
+  return Math.round(R * c * 10) / 10;
 }
 
 /**
- * Formats a distance in km to a readable human string (e.g. "450 m" or "3.2 km")
+ * Formats a distance in km to a readable human string (e.g. "450 m" or "3.2 km").
  */
 export function formatDistance(distanceKm: number): string {
   if (distanceKm < 1) {
-    const meters = Math.round(distanceKm * 1000);
-    return `${meters} m`;
+    return `${Math.round(distanceKm * 1000)} m`;
   }
   return `${distanceKm.toFixed(1)} km`;
 }
 
 /**
- * Formats Google Places price level (1-4)
+ * Returns the canonical OpenStreetMap object URL for a returned Overpass element.
  */
-export function formatPriceLevel(level?: number): string {
-  if (!level || level < 1) return '';
-  return '$'.repeat(Math.min(Math.max(level, 1), 4));
+export function getOsmObjectUrl(osmType: OsmElementType, osmId: number): string {
+  return `https://www.openstreetmap.org/${osmType}/${osmId}`;
 }
 
 /**
- * Generates an official Google Maps search/directions URL for a place
+ * Returns an OpenStreetMap coordinate view URL.
  */
-export function getGoogleMapsUrl(name: string, location: LocationCoords, placeId?: string): string {
-  if (placeId) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}&query_place_id=${placeId}`;
-  }
-  return `https://www.google.com/maps/search/?api=1&query=${location.lat},${location.lng}`;
+export function getOsmCoordinateUrl(lat: number, lng: number, zoom = 17): string {
+  return `https://www.openstreetmap.org/?mlat=${lat.toFixed(6)}&mlon=${lng.toFixed(6)}#map=${zoom}/${lat.toFixed(6)}/${lng.toFixed(6)}`;
 }
 
 /**
- * Generates direct turn-by-turn navigation URL
+ * Returns an OpenStreetMap turn-by-turn directions URL using OSRM.
  */
-export function getGoogleDirectionsUrl(origin: LocationCoords, destination: LocationCoords, destName: string): string {
-  return `https://www.google.com/maps/dir/?api=1&origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}&destination_place_id=${encodeURIComponent(destName)}`;
+export function getOsmDirectionsUrl(
+  origin: LocationCoords,
+  destination: LocationCoords,
+  mode: TravelMode = 'DRIVING'
+): string {
+  const engine =
+    mode === 'WALKING'
+      ? 'fossgis_osrm_foot'
+      : mode === 'BICYCLING'
+      ? 'fossgis_osrm_bike'
+      : 'fossgis_osrm_car';
+  return `https://www.openstreetmap.org/directions?engine=${engine}&route=${origin.lat.toFixed(6)}%2C${origin.lng.toFixed(6)}%3B${destination.lat.toFixed(6)}%2C${destination.lng.toFixed(6)}`;
 }
 
 export interface ParsedSmartQuery {
@@ -68,46 +72,53 @@ export interface ParsedSmartQuery {
 }
 
 /**
- * Parses smart natural language search queries such as:
- * - "Temples near me"
- * - "Best restaurants nearby"
- * - "Hotels near my location"
- * - "Cafes within 5 km"
- * - "Restaurants near Hyderabad Railway Station"
+ * Parses natural language queries like:
+ * - "Restaurants near me"
+ * - "Hospitals within 3 km"
+ * - "Cafes near Hyderabad"
  */
 export function parseSmartSearch(query: string): ParsedSmartQuery {
   const normalized = query.trim().toLowerCase();
-  let category: PlaceCategory | undefined = undefined;
-  let radiusMeters: number | undefined = undefined;
+  let category: PlaceCategory | undefined;
+  let radiusMeters: number | undefined;
   let isNearMe = false;
   let locationQuery = '';
 
-  // Detect category keywords
-  if (/\b(temple|temples|mandir|gurudwara|church|mosque|shrine|worship)\b/.test(normalized)) {
-    category = 'temple';
-  } else if (/\b(restaurant|restaurants|food|dining|eatery|biryani|dhaba|bhojanalaya|bistro)\b/.test(normalized)) {
+  if (/\b(restaurant|restaurants|food|dining|eatery|biryani|dhaba|fast food)\b/.test(normalized)) {
     category = 'restaurant';
-  } else if (/\b(hotel|hotels|stay|stays|lodge|lodges|resort|resorts|inn|guest house|accommodation)\b/.test(normalized)) {
-    category = 'hotel';
-  } else if (/\b(cafe|cafes|coffee|bakery|espresso|tea|chai)\b/.test(normalized)) {
+  } else if (/\b(cafe|cafes|coffee|ice cream|tea|chai|espresso)\b/.test(normalized)) {
     category = 'cafe';
+  } else if (/\b(hotel|hotels|hostel|hostels|guest house|motel|stay|stays|lodge)\b/.test(normalized)) {
+    category = 'hotel';
+  } else if (/\b(temple|temples|mandir|church|mosque|gurudwara|shrine|worship)\b/.test(normalized)) {
+    category = 'temple';
+  } else if (/\b(hospital|hospitals|clinic|clinics|doctor|doctors|medical)\b/.test(normalized)) {
+    category = 'hospital';
+  } else if (/\b(pharmacy|pharmacies|chemist|drugstore|medicine)\b/.test(normalized)) {
+    category = 'pharmacy';
+  } else if (/\b(atm|atms|bank|banks|cash)\b/.test(normalized)) {
+    category = 'atm_bank';
+  } else if (/\b(shop|shopping|supermarket|mall|convenience|grocery|store)\b/.test(normalized)) {
+    category = 'shopping';
+  } else if (/\b(attraction|attractions|museum|museums|viewpoint|tourist|sightseeing|monument)\b/.test(normalized)) {
+    category = 'attraction';
   }
 
-  // Detect "near me" or "nearby"
-  if (/\b(near me|nearby|near my location|around me|close to me|here)\b/.test(normalized)) {
+  if (/\b(near me|nearby|near my location|around me|close to me|current location)\b/.test(normalized)) {
     isNearMe = true;
   }
 
-  // Detect radius patterns like "within 5 km", "5km", "10 km", "1 km", "20km"
-  const radiusMatch = normalized.match(/within\s*(\d+)\s*km|(\d+)\s*km/);
+  const radiusMatch = normalized.match(/(?:within\s*)?(\d+)\s*km/);
   if (radiusMatch) {
-    const km = parseInt(radiusMatch[1] || radiusMatch[2], 10);
+    const km = parseInt(radiusMatch[1], 10);
     if (!isNaN(km)) {
-      radiusMeters = km * 1000;
+      if (km <= 1) radiusMeters = 1000;
+      else if (km <= 3) radiusMeters = 3000;
+      else if (km <= 5) radiusMeters = 5000;
+      else radiusMeters = 10000;
     }
   }
 
-  // Detect location target like "near Hyderabad Railway Station"
   const nearLocationMatch = normalized.match(/near\s+(?!me\b|my location\b)(.+)/);
   if (nearLocationMatch && nearLocationMatch[1]) {
     locationQuery = nearLocationMatch[1].trim();
@@ -132,51 +143,41 @@ export const PRESET_CITIES: PresetCity[] = [
   {
     name: 'Hyderabad',
     coords: { lat: 17.385044, lng: 78.486671, name: 'Hyderabad, Telangana' },
-    tagline: 'City of Pearls & Biryani',
+    tagline: 'City of Pearls & Heritage',
   },
   {
     name: 'Bengaluru',
-    coords: { lat: 12.9715987, lng: 77.5945627, name: 'Bengaluru, Karnataka' },
-    tagline: 'Silicon Valley of India',
+    coords: { lat: 12.971599, lng: 77.594563, name: 'Bengaluru, Karnataka' },
+    tagline: 'Garden City & Tech Hub',
   },
   {
     name: 'Varanasi',
-    coords: { lat: 25.3176452, lng: 82.9739144, name: 'Varanasi, Uttar Pradesh' },
-    tagline: 'Spiritual Capital & Ancient Ghats',
+    coords: { lat: 25.317645, lng: 82.973914, name: 'Varanasi, Uttar Pradesh' },
+    tagline: 'Ancient Ghats & Temples',
   },
   {
     name: 'Mumbai',
-    coords: { lat: 19.0759837, lng: 72.8776559, name: 'Mumbai, Maharashtra' },
-    tagline: 'City of Dreams & Marine Drive',
+    coords: { lat: 19.075984, lng: 72.877656, name: 'Mumbai, Maharashtra' },
+    tagline: 'Marine Drive & Financial Capital',
   },
   {
-    name: 'Delhi',
-    coords: { lat: 28.6139391, lng: 77.2090212, name: 'New Delhi, Delhi' },
-    tagline: 'Historic Capital & Cuisine',
+    name: 'New Delhi',
+    coords: { lat: 28.613939, lng: 77.209021, name: 'New Delhi, Delhi' },
+    tagline: 'Historic Capital & Landmarks',
   },
   {
     name: 'Jaipur',
-    coords: { lat: 26.9124336, lng: 75.7872709, name: 'Jaipur, Rajasthan' },
-    tagline: 'The Royal Pink City',
+    coords: { lat: 26.912434, lng: 75.787271, name: 'Jaipur, Rajasthan' },
+    tagline: 'The Pink City',
   },
   {
     name: 'Chennai',
-    coords: { lat: 13.0826802, lng: 80.2707184, name: 'Chennai, Tamil Nadu' },
-    tagline: 'Cultural Hub & Shore Temples',
-  },
-  {
-    name: 'Kolkata',
-    coords: { lat: 22.572646, lng: 88.363895, name: 'Kolkata, West Bengal' },
-    tagline: 'City of Joy & Heritage',
-  },
-  {
-    name: 'New York',
-    coords: { lat: 40.712776, lng: -74.005974, name: 'New York, NY, USA' },
-    tagline: 'The Big Apple',
+    coords: { lat: 13.08268, lng: 80.270718, name: 'Chennai, Tamil Nadu' },
+    tagline: 'Cultural Hub & Marina Coast',
   },
   {
     name: 'London',
     coords: { lat: 51.507351, lng: -0.127758, name: 'London, UK' },
-    tagline: 'The Historic Capital',
-  }
+    tagline: 'Historic Thames Metropolis',
+  },
 ];

@@ -1,7 +1,9 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  readonly VITE_GOOGLE_MAPS_API_KEY: string;
+  readonly VITE_OVERPASS_ENDPOINT?: string;
+  readonly VITE_NOMINATIM_ENDPOINT?: string;
+  readonly VITE_OSRM_ENDPOINT?: string;
 }
 
 interface ImportMeta {

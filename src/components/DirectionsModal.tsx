@@ -1,26 +1,31 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  Route, 
-  Car, 
-  Footprints, 
-  Bus, 
-  Bike, 
-  ExternalLink, 
-  Navigation, 
-  Clock, 
-  MapPin, 
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Bike,
+  Car,
+  Clock,
+  ExternalLink,
+  Footprints,
   Loader2,
-  ChevronRight
+  MapPin,
+  Navigation,
+  Route,
+  X,
 } from 'lucide-react';
-import { LocationCoords, Place, RouteDirections } from '../types';
-import { calculateRouteDirections } from '../services/googleMapsService';
+import { LocationCoords, Place, RouteDirections, TravelMode } from '../types';
+import { calculateOsrmDirections } from '../services/osmApiService';
+import {
+  calculateDistanceKm,
+  formatDistance,
+  getOsmDirectionsUrl,
+} from '../utils/geoUtils';
 
 interface DirectionsModalProps {
   isOpen: boolean;
   onClose: () => void;
   origin: LocationCoords;
   destinationPlace: Place | null;
+  onShowRouteOnMap?: (geometry: Array<[number, number]>) => void;
 }
 
 export const DirectionsModal: React.FC<DirectionsModalProps> = ({
@@ -28,45 +33,72 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
   onClose,
   origin,
   destinationPlace,
+  onShowRouteOnMap,
 }) => {
-  const [travelMode, setTravelMode] = useState<'DRIVING' | 'WALKING' | 'TRANSIT' | 'BICYCLING'>('DRIVING');
+  const [travelMode, setTravelMode] = useState<TravelMode>('DRIVING');
   const [directions, setDirections] = useState<RouteDirections | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen || !destinationPlace) return;
-    let isCancelled = false;
-    setIsLoading(true);
 
-    calculateRouteDirections(
+    const controller = new AbortController();
+    setIsLoading(true);
+    setRouteError(null);
+
+    calculateOsrmDirections(
       origin,
       destinationPlace.location,
       destinationPlace.name,
-      travelMode
-    ).then((result) => {
-      if (!isCancelled) {
+      travelMode,
+      controller.signal
+    )
+      .then((result) => {
         setDirections(result);
-        setIsLoading(false);
-      }
-    });
+      })
+      .catch((err: unknown) => {
+        if ((err as Error)?.name !== 'AbortError') {
+          setDirections(null);
+          setRouteError(
+            (err as Error)?.message ||
+              'OSRM routing service could not calculate a route.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
 
-    return () => {
-      isCancelled = true;
-    };
+    return () => controller.abort();
   }, [isOpen, origin, destinationPlace, travelMode]);
 
   if (!isOpen || !destinationPlace) return null;
 
   const modes: Array<{
-    id: 'DRIVING' | 'WALKING' | 'TRANSIT' | 'BICYCLING';
+    id: TravelMode;
     label: string;
     icon: React.ReactNode;
   }> = [
     { id: 'DRIVING', label: 'Drive', icon: <Car className="w-4 h-4" /> },
     { id: 'WALKING', label: 'Walk', icon: <Footprints className="w-4 h-4" /> },
-    { id: 'TRANSIT', label: 'Transit', icon: <Bus className="w-4 h-4" /> },
-    { id: 'BICYCLING', label: 'Ride', icon: <Bike className="w-4 h-4" /> },
+    { id: 'BICYCLING', label: 'Cycle', icon: <Bike className="w-4 h-4" /> },
   ];
+
+  const fallbackOsmUrl = getOsmDirectionsUrl(
+    origin,
+    destinationPlace.location,
+    travelMode
+  );
+
+  const straightLineKm = calculateDistanceKm(
+    origin.lat,
+    origin.lng,
+    destinationPlace.location.lat,
+    destinationPlace.location.lng
+  );
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto">
@@ -85,7 +117,7 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
               </div>
               <div>
                 <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-                  Route & Directions
+                  Route &amp; Directions (OSRM)
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Navigating to {destinationPlace.name}
@@ -101,7 +133,7 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
             </button>
           </div>
 
-          {/* Travel Mode Pills */}
+          {/* Mode Selector */}
           <div className="px-6 pt-5">
             <div className="flex gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl">
               {modes.map((m) => {
@@ -124,17 +156,31 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
             </div>
           </div>
 
-          {/* Summary Box */}
+          {/* Body */}
           <div className="p-6">
             {isLoading ? (
               <div className="py-12 flex flex-col items-center justify-center gap-3 text-slate-400">
                 <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
-                <p className="text-xs font-medium">Calculating optimal route...</p>
+                <p className="text-xs font-medium">
+                  Fetching route from OSRM demo server...
+                </p>
+              </div>
+            ) : routeError ? (
+              <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs space-y-2 text-amber-900 dark:text-amber-100">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">Live OSRM Route Unavailable</p>
+                    <p className="opacity-90 mt-0.5">{routeError}</p>
+                    <p className="mt-1 font-semibold">
+                      Straight-line distance: {formatDistance(straightLineKm)}
+                    </p>
+                  </div>
+                </div>
               </div>
             ) : directions ? (
               <div className="space-y-5">
-                {/* Duration & Distance Highlight */}
-                <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 flex items-center justify-between">
+                <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-600/30">
                       <Clock className="w-5 h-5" />
@@ -144,56 +190,33 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
                         {directions.durationText}
                       </p>
                       <p className="text-xs text-indigo-700 dark:text-indigo-300 font-medium">
-                        Total Distance: {directions.distanceText}
+                        Route Distance: {directions.distanceText}
                       </p>
                     </div>
                   </div>
 
-                  <a
-                    href={directions.googleMapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-all"
-                  >
-                    <span>Open Live GPS</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  {onShowRouteOnMap && directions.geometry.length > 1 && (
+                    <button
+                      onClick={() => {
+                        onShowRouteOnMap(directions.geometry);
+                        onClose();
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-all"
+                    >
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Show Route on Map</span>
+                    </button>
+                  )}
                 </div>
 
-                {/* Route Endpoints Timeline */}
-                <div className="relative pl-6 space-y-4 border-l-2 border-dashed border-indigo-200 dark:border-indigo-800 ml-3 py-1">
-                  {/* Origin */}
-                  <div className="relative">
-                    <span className="absolute -left-[31px] top-0.5 w-4 h-4 rounded-full bg-slate-400 border-2 border-white dark:border-slate-900" />
-                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Starting Point</p>
-                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      {origin.name || `${origin.lat.toFixed(4)}, ${origin.lng.toFixed(4)}`}
-                    </p>
-                  </div>
-
-                  {/* Destination */}
-                  <div className="relative">
-                    <span className="absolute -left-[31px] top-0.5 w-4 h-4 rounded-full bg-indigo-600 border-2 border-white dark:border-slate-900" />
-                    <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">Destination</p>
-                    <p className="text-xs font-bold text-slate-900 dark:text-white">
-                      {destinationPlace.name}
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{destinationPlace.address}</p>
-                  </div>
-                </div>
-
-                {/* Step by Step list */}
+                {/* Turn-by-Turn Steps */}
                 <div>
                   <div className="flex items-center justify-between mb-2.5">
                     <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Turn-by-Turn Guide
+                      Turn-by-Turn Steps
                     </h4>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">
-                      {directions.provider === 'google'
-                        ? 'Google Directions'
-                        : directions.provider === 'osm'
-                        ? 'OSRM Live Routing'
-                        : 'Estimated Route'}
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+                      OSRM Demo Server
                     </span>
                   </div>
                   <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
@@ -223,25 +246,24 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
             ) : null}
           </div>
 
-          {/* Footer Action */}
+          {/* Footer */}
           <div className="p-6 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
             <button
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 transition-colors"
+              className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
             >
               Close
             </button>
-            {directions && (
-              <a
-                href={directions.googleMapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-indigo-600/30 transition-all hover:scale-[1.02]"
-              >
-                <Navigation className="w-4 h-4" />
-                <span>Start Turn-by-Turn</span>
-              </a>
-            )}
+            <a
+              href={directions?.osmDirectionsUrl || fallbackOsmUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-md shadow-indigo-600/30 transition-all"
+            >
+              <Navigation className="w-4 h-4" />
+              <span>Open in OpenStreetMap</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
           </div>
         </div>
       </div>

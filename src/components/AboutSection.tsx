@@ -1,45 +1,39 @@
 import React from 'react';
-import { 
-  ShieldCheck, 
-  Map, 
-  Compass, 
-  Lock, 
-  Sparkles, 
-  ExternalLink, 
-  Zap, 
-  Globe, 
+import {
+  Compass,
+  Globe,
   Layers,
-  CheckCircle2
+  Map,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 
 export const AboutSection: React.FC = () => {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 animate-fade-in space-y-12">
-      {/* Hero Intro */}
       <div className="text-center max-w-3xl mx-auto">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/80 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-semibold mb-4">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold mb-4">
           <Sparkles className="w-3.5 h-3.5" />
           <span>About NearMe Platform</span>
         </div>
         <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-          Smart Nearby Places Discovery Engine
+          Open-Source Nearby Places Discovery
         </h1>
         <p className="mt-3 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-          NearMe is an intelligent location-based discovery platform engineered to connect travelers and locals with sacred temples, authentic dining, boutique stays, and cozy cafes using Google Maps Platform APIs.
+          NearMe connects travelers and locals with nearby restaurants, cafes, hotels, places of worship, hospitals, pharmacies, ATMs, shopping, and tourist attractions using free, open geographic APIs—with zero API keys or billing accounts required.
         </p>
       </div>
 
-      {/* 4 Core Pillars */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
             <Map className="w-6 h-6" />
           </div>
           <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-            Official Google Maps Integration
+            Leaflet &amp; OpenStreetMap Tiles
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            NearMe leverages the official Google Maps JavaScript API, Google Places API (Nearby Search & Place Details), and Google Directions Service to guarantee high-precision geocoding, actual satellite imaging, and live routes.
+            Interactive maps powered by Leaflet and community-maintained OpenStreetMap tiles, featuring category-coded pins, popups, radius overlays, and responsive resizing.
           </p>
         </div>
 
@@ -48,43 +42,42 @@ export const AboutSection: React.FC = () => {
             <ShieldCheck className="w-6 h-6" />
           </div>
           <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-            Privacy-First Geolocation Policy
+            Privacy-First Browser Geolocation
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            NearMe strictly respects user privacy. Location permission is requested only on-demand when you explicitly click "Near Me". We do not perform background tracking or store your GPS coordinates on remote servers.
+            Location permission is requested only when you click &ldquo;Use My Current Location&rdquo;. Accuracy circles and coordinates remain strictly in your browser, with clear fallback to manual address search.
           </p>
         </div>
 
         <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/80 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-            <Zap className="w-6 h-6" />
+            <Compass className="w-6 h-6" />
           </div>
           <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-            Curated Temples & Culture Focus
+            Overpass API Category Queries
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Unlike generic maps, NearMe prioritizes cultural and spiritual heritage spots — from historic Hindu temples with Darshan queue and prasadam information to authentic regional eateries and artisanal coffee roasteries.
+            Category-specific Overpass QL queries discover real OpenStreetMap nodes, ways, and relations—displaying authentic tags, opening hours, contact links, and direct OSM object URLs without fabricated ratings or businesses.
           </p>
         </div>
 
         <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-            <Lock className="w-6 h-6" />
+          <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/80 text-purple-600 dark:text-purple-400 flex items-center justify-center">
+            <Globe className="w-6 h-6" />
           </div>
           <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-            Secure API Key Management
+            Nominatim Geocoding &amp; OSRM Routes
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            API keys are configured via environment variables (<code className="text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">VITE_GOOGLE_MAPS_API_KEY</code>) or locally in the browser sandbox. Keys can be locked down with HTTP referrer restrictions on Google Cloud Console.
+            Address autocomplete and city lookups run through Nominatim, while driving, walking, and cycling turn-by-turn directions use OSRM&apos;s open routing engine.
           </p>
         </div>
       </div>
 
-      {/* Tech Stack Specs */}
       <div className="p-8 rounded-3xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
         <h3 className="font-bold text-base text-slate-900 dark:text-white mb-4 flex items-center gap-2">
           <Layers className="w-4 h-4 text-indigo-600" />
-          <span>Technology Architecture</span>
+          <span>Open-Source Stack</span>
         </h3>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-semibold">
           <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700">
@@ -92,16 +85,16 @@ export const AboutSection: React.FC = () => {
             <p className="text-slate-800 dark:text-slate-200 mt-1">React 18 + Vite</p>
           </div>
           <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700">
-            <p className="text-[10px] text-slate-400 uppercase">Language</p>
-            <p className="text-slate-800 dark:text-slate-200 mt-1">TypeScript 5</p>
+            <p className="text-[10px] text-slate-400 uppercase">Mapping</p>
+            <p className="text-slate-800 dark:text-slate-200 mt-1">Leaflet + OSM Tiles</p>
           </div>
           <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700">
-            <p className="text-[10px] text-slate-400 uppercase">Styling</p>
-            <p className="text-slate-800 dark:text-slate-200 mt-1">Tailwind CSS 3</p>
+            <p className="text-[10px] text-slate-400 uppercase">Places &amp; Search</p>
+            <p className="text-slate-800 dark:text-slate-200 mt-1">Overpass + Nominatim</p>
           </div>
           <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700">
-            <p className="text-[10px] text-slate-400 uppercase">Mapping Platform</p>
-            <p className="text-slate-800 dark:text-slate-200 mt-1">Google Maps Platform</p>
+            <p className="text-[10px] text-slate-400 uppercase">Routing</p>
+            <p className="text-slate-800 dark:text-slate-200 mt-1">OSRM Demo Server</p>
           </div>
         </div>
       </div>
