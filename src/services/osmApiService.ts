@@ -1390,6 +1390,13 @@ export async function searchOverpassPlaces(
         osmId: el.id,
         osmUrl,
         dataSource: 'overpass',
+        imageUrl:
+          tags.image && /^https:\/\//i.test(tags.image.trim())
+            ? tags.image.trim()
+            : undefined,
+        wikimediaCommonsTag: tags.wikimedia_commons?.trim() || undefined,
+        wikipediaTag: tags.wikipedia?.trim() || undefined,
+        wikidataTag: tags.wikidata?.trim() || undefined,
         name: displayName,
         hasOfficialName,
         category: filters.category,

@@ -17,6 +17,7 @@ import { Place } from '../types';
 import { CATEGORY_CONFIG } from '../utils/categoryConfig';
 import { formatDistance } from '../utils/geoUtils';
 import { reverseGeocodeNominatim } from '../services/osmApiService';
+import { LocationImage } from './LocationImage';
 
 interface PlaceDetailModalProps {
   place: Place | null;
@@ -96,64 +97,87 @@ export const PlaceDetailModal: React.FC<PlaceDetailModalProps> = ({
       <div className="flex min-h-full items-center justify-center p-4 sm:p-6 text-center">
         <div className="w-full max-w-2xl transform overflow-hidden rounded-3xl bg-white dark:bg-slate-900 text-left align-middle shadow-2xl transition-all border border-slate-200/80 dark:border-slate-800 animate-fade-in">
           <div className="p-6 sm:p-8 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white">
-            <div className="flex items-center justify-between gap-2 mb-5">
-              <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-bold flex items-center gap-1.5">
-                <span>{meta.emoji}</span>
-                <span>{place.subCategory || meta.label}</span>
-              </span>
+            <div className="flex flex-col md:flex-row items-stretch gap-5">
+              {/* Left Side: Title & Core Metadata */}
+              <div className="flex-1 min-w-0 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-4">
+                    <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-bold flex items-center gap-1.5">
+                      <span>{meta.emoji}</span>
+                      <span>{place.subCategory || meta.label}</span>
+                    </span>
 
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleShare}
-                  className="p-2 rounded-full bg-white/15 hover:bg-white/25 transition-colors"
-                  title="Share OpenStreetMap Link"
-                >
-                  <Share2 className="w-4 h-4" />
-                </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleShare}
+                        className="p-2 rounded-full bg-white/15 hover:bg-white/25 transition-colors"
+                        title="Share OpenStreetMap Link"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
 
-                <button
-                  onClick={() => onToggleFavorite(place)}
-                  className={`p-2 rounded-full transition-all ${
-                    isFavorite
-                      ? 'bg-rose-500 text-white'
-                      : 'bg-white/15 text-white hover:bg-white/25'
-                  }`}
-                  title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-                >
-                  <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
-                </button>
+                      <button
+                        onClick={() => onToggleFavorite(place)}
+                        className={`p-2 rounded-full transition-all ${
+                          isFavorite
+                            ? 'bg-rose-500 text-white'
+                            : 'bg-white/15 text-white hover:bg-white/25'
+                        }`}
+                        title={
+                          isFavorite
+                            ? 'Remove from favorites'
+                            : 'Add to favorites'
+                        }
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`}
+                        />
+                      </button>
 
-                <button
-                  onClick={onClose}
-                  className="p-2 rounded-full bg-white/15 hover:bg-white/25 transition-colors"
-                  title="Close modal"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                      <button
+                        onClick={onClose}
+                        className="p-2 rounded-full bg-white/15 hover:bg-white/25 transition-colors"
+                        title="Close modal"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                    {place.name}
+                  </h2>
+
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2.5 text-xs text-slate-300">
+                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/30 text-indigo-100 font-semibold">
+                      {formatDistance(place.distanceKm)} away
+                    </span>
+                    <span className="font-mono">
+                      {place.location.lat.toFixed(6)},{' '}
+                      {place.location.lng.toFixed(6)}
+                    </span>
+                    <span className="font-mono text-slate-400">
+                      OSM {place.osmType}/{place.osmId}
+                    </span>
+                  </div>
+
+                  {place.cuisineType && (
+                    <p className="text-sm font-semibold text-emerald-300 mt-3">
+                      Cuisine: {place.cuisineType}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Right Side: Real Place Photograph */}
+              <div className="w-full md:w-64 shrink-0">
+                <LocationImage
+                  locationData={place}
+                  eager
+                  className="w-full h-48 md:h-full min-h-[170px] rounded-2xl border border-white/15 shadow-lg"
+                />
               </div>
             </div>
-
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {place.name}
-            </h2>
-
-            <div className="mt-2 flex flex-wrap items-center gap-2.5 text-xs text-slate-300">
-              <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/30 text-indigo-100 font-semibold">
-                {formatDistance(place.distanceKm)} away
-              </span>
-              <span className="font-mono">
-                {place.location.lat.toFixed(6)}, {place.location.lng.toFixed(6)}
-              </span>
-              <span className="font-mono text-slate-400">
-                OSM {place.osmType}/{place.osmId}
-              </span>
-            </div>
-
-            {place.cuisineType && (
-              <p className="text-sm font-semibold text-emerald-300 mt-3">
-                Cuisine: {place.cuisineType}
-              </p>
-            )}
           </div>
 
           <div className="p-6 sm:p-8 space-y-5">

@@ -14,11 +14,13 @@ import {
 } from 'lucide-react';
 import { LocationCoords, Place, RouteDirections, TravelMode } from '../types';
 import { calculateOsrmDirections } from '../services/osmApiService';
+import { CATEGORY_CONFIG } from '../utils/categoryConfig';
 import {
   calculateDistanceKm,
   formatDistance,
   getOsmDirectionsUrl,
 } from '../utils/geoUtils';
+import { LocationImage } from './LocationImage';
 
 interface DirectionsModalProps {
   isOpen: boolean;
@@ -133,8 +135,44 @@ export const DirectionsModal: React.FC<DirectionsModalProps> = ({
             </button>
           </div>
 
-          {/* Mode Selector */}
+          {/* Destination Overview with Real Photo */}
           <div className="px-6 pt-5">
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+              <div className="flex-1 min-w-0 order-2 sm:order-1">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-slate-200/80 dark:border-slate-700">
+                    <span>{CATEGORY_CONFIG[destinationPlace.category].emoji}</span>
+                    <span>
+                      {destinationPlace.subCategory ||
+                        CATEGORY_CONFIG[destinationPlace.category].label}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    {formatDistance(straightLineKm)} away
+                  </span>
+                </div>
+                <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                  {destinationPlace.name}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">
+                  {destinationPlace.address ||
+                    `${destinationPlace.location.lat.toFixed(5)}, ${destinationPlace.location.lng.toFixed(5)}`}
+                </p>
+              </div>
+
+              <div className="order-1 sm:order-2 shrink-0">
+                <LocationImage
+                  locationData={destinationPlace}
+                  eager
+                  compact
+                  className="w-full h-32 sm:w-32 sm:h-24 rounded-xl"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Mode Selector */}
+          <div className="px-6 pt-4">
             <div className="flex gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl">
               {modes.map((m) => {
                 const isSelected = travelMode === m.id;

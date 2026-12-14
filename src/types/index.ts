@@ -39,6 +39,10 @@ export interface Place {
   osmId: number;
   osmUrl: string;
   dataSource?: 'overpass' | 'photon';
+  imageUrl?: string;
+  wikimediaCommonsTag?: string;
+  wikipediaTag?: string;
+  wikidataTag?: string;
   name: string;
   hasOfficialName: boolean;
   category: PlaceCategory;

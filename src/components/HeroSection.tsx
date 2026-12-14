@@ -18,6 +18,7 @@ import {
 import { PRESET_CITIES, parseSmartSearch } from '../utils/geoUtils';
 import { searchNominatimExplicit } from '../services/osmApiService';
 import { storageService } from '../services/storageService';
+import { LocationImage } from './LocationImage';
 
 interface HeroSectionProps {
   searchCenter: LocationCoords;
@@ -470,27 +471,67 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium mr-1">
-            Quick Cities:
-          </span>
-          {PRESET_CITIES.slice(0, 7).map((city) => {
-            const isCurrent = searchCenter.name?.includes(city.name);
-            return (
-              <button
-                key={city.name}
-                type="button"
-                onClick={() => onLocationChange(city.coords)}
-                className={`text-xs px-2.5 py-1 rounded-lg border transition-all ${
-                  isCurrent
-                    ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 font-bold'
-                    : 'border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {city.name}
-              </button>
-            );
-          })}
+        {/* Suggested Destinations (Side-by-Side Cards with Real Photos) */}
+        <div className="mt-7 max-w-4xl mx-auto">
+          <div className="flex items-center justify-center sm:justify-between mb-2.5 px-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Suggested Destinations
+            </span>
+            <span className="hidden sm:inline text-[11px] text-slate-400 dark:text-slate-500">
+              Click any city to explore nearby places
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-left">
+            {PRESET_CITIES.slice(0, 6).map((city) => {
+              const isCurrent = searchCenter.name?.includes(city.name);
+              return (
+                <button
+                  key={city.name}
+                  type="button"
+                  onClick={() => onLocationChange(city.coords)}
+                  className={`group flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-2.5 rounded-2xl border transition-all text-left ${
+                    isCurrent
+                      ? 'border-indigo-500 bg-indigo-50/90 text-indigo-900 dark:bg-indigo-950/70 dark:text-indigo-100 ring-1 ring-indigo-500/40 shadow-sm'
+                      : 'border-slate-200/90 dark:border-slate-800 bg-white/80 dark:bg-slate-900/75 text-slate-700 dark:text-slate-200 hover:border-indigo-300 dark:hover:border-indigo-700 hover:shadow-md'
+                  }`}
+                >
+                  <div className="flex-1 min-w-0 order-2 sm:order-1 px-1">
+                    <div className="flex items-center gap-1.5">
+                      <MapPin
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isCurrent
+                            ? 'text-indigo-600 dark:text-indigo-400'
+                            : 'text-slate-400 group-hover:text-indigo-500'
+                        }`}
+                      />
+                      <span className="font-bold text-sm truncate">
+                        {city.name}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 pl-5">
+                      {city.coords.lat.toFixed(2)}°N, {city.coords.lng.toFixed(2)}°E
+                    </p>
+                  </div>
+
+                  <div className="order-1 sm:order-2 shrink-0">
+                    <LocationImage
+                      locationData={{
+                        id: `city-${city.name}`,
+                        name: city.name,
+                        hasOfficialName: true,
+                        address: city.name,
+                        location: city.coords,
+                      }}
+                      compact
+                      showAttribution={false}
+                      className="w-full h-24 sm:w-20 sm:h-16 rounded-xl"
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </section>

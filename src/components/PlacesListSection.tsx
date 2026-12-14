@@ -225,20 +225,23 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
       )}
 
       {isLoading && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[1, 2, 3, 4, 5, 6].map((n) => (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {[1, 2, 3, 4].map((n) => (
             <div
               key={n}
-              className="rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 animate-pulse space-y-3"
+              className="rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 animate-pulse flex flex-col sm:flex-row gap-4"
             >
-              <div className="h-5 bg-slate-200 dark:bg-slate-800 rounded w-1/3" />
-              <div className="h-5 bg-slate-200 dark:bg-slate-800 rounded w-3/4" />
-              <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded w-full" />
-              <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded w-2/3" />
-              <div className="pt-4 flex gap-2">
-                <div className="h-8 bg-slate-200 dark:bg-slate-800 rounded-xl flex-1" />
-                <div className="h-8 bg-slate-200 dark:bg-slate-800 rounded-xl flex-1" />
+              <div className="flex-1 space-y-3">
+                <div className="h-5 bg-slate-200 dark:bg-slate-800 rounded w-1/3" />
+                <div className="h-5 bg-slate-200 dark:bg-slate-800 rounded w-3/4" />
+                <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded w-full" />
+                <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded w-2/3" />
+                <div className="pt-4 flex gap-2">
+                  <div className="h-8 bg-slate-200 dark:bg-slate-800 rounded-xl flex-1" />
+                  <div className="h-8 bg-slate-200 dark:bg-slate-800 rounded-xl flex-1" />
+                </div>
               </div>
+              <div className="w-full sm:w-44 h-40 sm:h-auto bg-slate-200 dark:bg-slate-800 rounded-xl shrink-0" />
             </div>
           ))}
         </div>
@@ -295,7 +298,7 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
       )}
 
       {!isLoading && places.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {places.map((place) => (
             <PlaceCard
               key={place.id}

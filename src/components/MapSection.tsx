@@ -16,6 +16,7 @@ import {
 import { LocationCoords, MapBounds, Place, SearchFilters } from '../types';
 import { CATEGORY_CONFIG } from '../utils/categoryConfig';
 import { formatDistance } from '../utils/geoUtils';
+import { LocationImage } from './LocationImage';
 
 interface MapSectionProps {
   searchCenter: LocationCoords;
@@ -526,37 +527,41 @@ export const MapSection: React.FC<MapSectionProps> = ({
 
       {/* Bottom Selected Place Floating Card */}
       {selectedPlace && (
-        <div className="absolute bottom-4 left-4 right-4 sm:left-6 sm:max-w-md z-30 pointer-events-auto animate-fade-in">
+        <div className="absolute bottom-4 left-4 right-4 sm:left-6 sm:max-w-lg z-30 pointer-events-auto animate-fade-in">
           <div className="glass-panel p-4 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 backdrop-blur-md">
-            <div className="flex items-start gap-3">
-              <div
-                className="w-12 h-12 rounded-xl flex items-center justify-center text-2xl shrink-0 text-white shadow-sm"
-                style={{
-                  backgroundColor:
-                    CATEGORY_CONFIG[selectedPlace.category].markerColor,
-                }}
-              >
-                {CATEGORY_CONFIG[selectedPlace.category].emoji}
-              </div>
-              <div className="flex-1 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3.5">
+              <div className="flex-1 min-w-0 order-2 sm:order-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 truncate">
-                    {selectedPlace.subCategory ||
-                      CATEGORY_CONFIG[selectedPlace.category].label}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 truncate">
+                    <span>{CATEGORY_CONFIG[selectedPlace.category].emoji}</span>
+                    <span className="truncate">
+                      {selectedPlace.subCategory ||
+                        CATEGORY_CONFIG[selectedPlace.category].label}
+                    </span>
                   </span>
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-300 shrink-0">
                     {formatDistance(selectedPlace.distanceKm)}
                   </span>
                 </div>
 
-                <h4 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate mt-1">
+                <h4 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate mt-1.5">
                   {selectedPlace.name}
                 </h4>
 
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">
                   {selectedPlace.address ||
                     `${selectedPlace.location.lat.toFixed(5)}, ${selectedPlace.location.lng.toFixed(5)}`}
                 </p>
+              </div>
+
+              <div className="order-1 sm:order-2 shrink-0">
+                <LocationImage
+                  locationData={selectedPlace}
+                  eager
+                  compact
+                  showAttribution={false}
+                  className="w-full h-32 sm:w-28 sm:h-24 rounded-xl"
+                />
               </div>
             </div>
 
