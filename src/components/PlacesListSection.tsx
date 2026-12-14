@@ -74,6 +74,15 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
             {isViewportSearch
               ? 'OpenStreetMap results inside active map viewport'
               : `OpenStreetMap results within ${filters.radius / 1000} km`}
+            {!isLoading && places.length > 0 && places[0]?.dataSource && (
+              <span>
+                {' '}
+                • Source:{' '}
+                {places[0].dataSource === 'photon'
+                  ? 'Photon OpenStreetMap'
+                  : 'Overpass API'}
+              </span>
+            )}
           </p>
         </div>
 

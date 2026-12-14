@@ -38,6 +38,7 @@ export interface Place {
   osmType: OsmElementType;
   osmId: number;
   osmUrl: string;
+  dataSource?: 'overpass' | 'photon';
   name: string;
   hasOfficialName: boolean;
   category: PlaceCategory;
