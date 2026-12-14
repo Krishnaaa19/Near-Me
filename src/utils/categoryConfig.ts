@@ -14,6 +14,37 @@ export interface CategoryMeta {
 }
 
 export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
+  all: {
+    id: 'all',
+    label: 'All Mapped Places',
+    shortLabel: 'All Places',
+    subtitle: 'Amenities, parks, shops, transit, landmarks & more',
+    emoji: '🌍',
+    markerColor: '#4f46e5',
+    badgeClass:
+      'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/80 dark:text-indigo-300',
+    activeRingClass:
+      'ring-2 ring-indigo-500 bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-500',
+    hoverBorderClass: 'hover:border-indigo-400 dark:hover:border-indigo-600',
+    osmTagPairs: [
+      { key: 'amenity', value: 'restaurant' },
+      { key: 'amenity', value: 'cafe' },
+      { key: 'amenity', value: 'place_of_worship' },
+      { key: 'amenity', value: 'hospital' },
+      { key: 'amenity', value: 'pharmacy' },
+      { key: 'amenity', value: 'bank' },
+      { key: 'amenity', value: 'library' },
+      { key: 'amenity', value: 'fuel' },
+      { key: 'tourism', value: 'hotel' },
+      { key: 'tourism', value: 'attraction' },
+      { key: 'tourism', value: 'museum' },
+      { key: 'leisure', value: 'park' },
+      { key: 'shop', value: 'supermarket' },
+      { key: 'shop', value: 'mall' },
+      { key: 'railway', value: 'station' },
+      { key: 'historic', value: 'monument' },
+    ],
+  },
   restaurant: {
     id: 'restaurant',
     label: 'Restaurants',
@@ -34,9 +65,9 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
   },
   cafe: {
     id: 'cafe',
-    label: 'Cafes',
+    label: 'Cafes & Bakeries',
     shortLabel: 'Cafes',
-    subtitle: 'Coffee shops, cafes & ice cream spots',
+    subtitle: 'Coffee shops, cafes, bakeries & ice cream',
     emoji: '☕',
     markerColor: '#16a34a',
     badgeClass:
@@ -47,13 +78,14 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
     osmTagPairs: [
       { key: 'amenity', value: 'cafe' },
       { key: 'amenity', value: 'ice_cream' },
+      { key: 'shop', value: 'bakery' },
     ],
   },
   hotel: {
     id: 'hotel',
     label: 'Hotels & Stays',
     shortLabel: 'Hotels',
-    subtitle: 'Hotels, hostels, guest houses & motels',
+    subtitle: 'Hotels, hostels, guest houses & resorts',
     emoji: '🏨',
     markerColor: '#2563eb',
     badgeClass:
@@ -66,6 +98,7 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
       { key: 'tourism', value: 'hostel' },
       { key: 'tourism', value: 'guest_house' },
       { key: 'tourism', value: 'motel' },
+      { key: 'tourism', value: 'resort' },
     ],
   },
   temple: {
@@ -85,11 +118,53 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
       { key: 'tourism', value: 'place_of_worship' },
     ],
   },
+  park: {
+    id: 'park',
+    label: 'Parks & Nature',
+    shortLabel: 'Parks',
+    subtitle: 'Public parks, gardens, reserves & viewpoints',
+    emoji: '🌳',
+    markerColor: '#15803d',
+    badgeClass:
+      'bg-green-100 text-green-800 dark:bg-green-950/80 dark:text-green-300',
+    activeRingClass:
+      'ring-2 ring-green-600 bg-green-50/60 dark:bg-green-950/30 border-green-600',
+    hoverBorderClass: 'hover:border-green-400 dark:hover:border-green-600',
+    osmTagPairs: [
+      { key: 'leisure', value: 'park' },
+      { key: 'leisure', value: 'garden' },
+      { key: 'leisure', value: 'nature_reserve' },
+      { key: 'leisure', value: 'playground' },
+      { key: 'natural', value: 'peak' },
+    ],
+  },
+  transport: {
+    id: 'transport',
+    label: 'Transit & Fuel',
+    shortLabel: 'Transit',
+    subtitle: 'Metro/rail stations, bus hubs, fuel & EV charging',
+    emoji: '🚉',
+    markerColor: '#0284c7',
+    badgeClass:
+      'bg-sky-100 text-sky-800 dark:bg-sky-950/80 dark:text-sky-300',
+    activeRingClass:
+      'ring-2 ring-sky-500 bg-sky-50/60 dark:bg-sky-950/30 border-sky-500',
+    hoverBorderClass: 'hover:border-sky-400 dark:hover:border-sky-600',
+    osmTagPairs: [
+      { key: 'railway', value: 'station' },
+      { key: 'railway', value: 'subway_entrance' },
+      { key: 'amenity', value: 'bus_station' },
+      { key: 'amenity', value: 'fuel' },
+      { key: 'amenity', value: 'charging_station' },
+      { key: 'amenity', value: 'parking' },
+      { key: 'aeroway', value: 'aerodrome' },
+    ],
+  },
   hospital: {
     id: 'hospital',
     label: 'Hospitals & Clinics',
     shortLabel: 'Hospitals',
-    subtitle: 'Hospitals, clinics & doctors',
+    subtitle: 'Hospitals, clinics, doctors & dentists',
     emoji: '🏥',
     markerColor: '#e11d48',
     badgeClass:
@@ -101,6 +176,7 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
       { key: 'amenity', value: 'hospital' },
       { key: 'amenity', value: 'clinic' },
       { key: 'amenity', value: 'doctors' },
+      { key: 'amenity', value: 'dentist' },
     ],
   },
   pharmacy: {
@@ -123,7 +199,7 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
     shortLabel: 'ATMs & Banks',
     subtitle: 'ATMs and bank branches',
     emoji: '🏦',
-    markerColor: '#4f46e5',
+    markerColor: '#4338ca',
     badgeClass:
       'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/80 dark:text-indigo-300',
     activeRingClass:
@@ -136,9 +212,9 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
   },
   shopping: {
     id: 'shopping',
-    label: 'Shopping',
+    label: 'Shopping & Markets',
     shortLabel: 'Shopping',
-    subtitle: 'Supermarkets, malls & convenience stores',
+    subtitle: 'Supermarkets, malls, markets & convenience',
     emoji: '🛍️',
     markerColor: '#9333ea',
     badgeClass:
@@ -150,13 +226,37 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
       { key: 'shop', value: 'supermarket' },
       { key: 'shop', value: 'mall' },
       { key: 'shop', value: 'convenience' },
+      { key: 'shop', value: 'department_store' },
+      { key: 'amenity', value: 'marketplace' },
+    ],
+  },
+  civic: {
+    id: 'civic',
+    label: 'Education & Civic',
+    shortLabel: 'Civic',
+    subtitle: 'Universities, schools, libraries, police & post',
+    emoji: '🏛️',
+    markerColor: '#475569',
+    badgeClass:
+      'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200',
+    activeRingClass:
+      'ring-2 ring-slate-600 bg-slate-100/80 dark:bg-slate-800/60 border-slate-600',
+    hoverBorderClass: 'hover:border-slate-400 dark:hover:border-slate-600',
+    osmTagPairs: [
+      { key: 'amenity', value: 'university' },
+      { key: 'amenity', value: 'college' },
+      { key: 'amenity', value: 'school' },
+      { key: 'amenity', value: 'library' },
+      { key: 'amenity', value: 'police' },
+      { key: 'amenity', value: 'post_office' },
+      { key: 'amenity', value: 'townhall' },
     ],
   },
   attraction: {
     id: 'attraction',
-    label: 'Tourist Attractions',
+    label: 'Attractions & Culture',
     shortLabel: 'Attractions',
-    subtitle: 'Attractions, museums & scenic viewpoints',
+    subtitle: 'Monuments, museums, viewpoints & theatres',
     emoji: '🧭',
     markerColor: '#d97706',
     badgeClass:
@@ -168,9 +268,12 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
       { key: 'tourism', value: 'attraction' },
       { key: 'tourism', value: 'museum' },
       { key: 'tourism', value: 'viewpoint' },
+      { key: 'historic', value: 'monument' },
+      { key: 'historic', value: 'castle' },
+      { key: 'amenity', value: 'cinema' },
+      { key: 'amenity', value: 'theatre' },
     ],
   },
 };
 
 export const CATEGORY_LIST: CategoryMeta[] = Object.values(CATEGORY_CONFIG);
-

@@ -12,6 +12,7 @@ import { FilterDrawer } from './FilterDrawer';
 
 interface PlacesListSectionProps {
   places: Place[];
+  sourceCounts: { overpass: number; wikipedia: number };
   isLoading: boolean;
   errorMessage: string | null;
   onRetrySearch: () => void;
@@ -25,10 +26,12 @@ interface PlacesListSectionProps {
   onToggleFavorite: (place: Place) => void;
   onExpandRadius: (newRadius: number) => void;
   distanceFromUser: boolean;
+  isViewportSearch: boolean;
 }
 
 export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
   places,
+  sourceCounts,
   isLoading,
   errorMessage,
   onRetrySearch,
@@ -42,6 +45,7 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
   onToggleFavorite,
   onExpandRadius,
   distanceFromUser,
+  isViewportSearch,
 }) => {
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
@@ -50,6 +54,7 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
     favorites.some((fav) => fav.id === placeId);
 
   const hasActiveCustomFilters =
+    Boolean(filters.keyword.trim()) ||
     filters.vegOnly ||
     filters.wheelchairOnly ||
     filters.open24x7Only ||
@@ -58,19 +63,26 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
 
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-      {/* Header Bar */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-6">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
-              {meta.emoji} Nearby {meta.label}
+              {meta.emoji} {meta.label}
             </h2>
             <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300">
-              {places.length} found
+              {places.length} shown
             </span>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Live OpenStreetMap data within {filters.radius / 1000} km
+            {isViewportSearch
+              ? 'Results inside active map viewport'
+              : `Searching within ${filters.radius / 1000} km`}
+            {!isLoading &&
+              ` • ${sourceCounts.overpass} OpenStreetMap${
+                sourceCounts.wikipedia > 0
+                  ? ` + ${sourceCounts.wikipedia} Wikipedia`
+                  : ''
+              }`}
           </p>
         </div>
 
@@ -90,7 +102,7 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
                   : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-slate-50'
               }`}
             >
-              {filters.hinduTemplesOnly ? 'Hindu Temples Only ✓' : 'Hindu Temples Only'}
+              {filters.hinduTemplesOnly ? 'Hindu Temples ✓' : 'Hindu Temples Only'}
             </button>
           )}
 
@@ -131,6 +143,17 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
       {hasActiveCustomFilters && (
         <div className="flex flex-wrap items-center gap-2 mb-6 text-xs">
           <span className="text-slate-400 font-medium">Active filters:</span>
+
+          {filters.keyword.trim() && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-medium border border-indigo-200 dark:border-indigo-800">
+              <span>Keyword: &ldquo;{filters.keyword.trim()}&rdquo;</span>
+              <button
+                onClick={() => onFilterChange({ ...filters, keyword: '' })}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
 
           {filters.open24x7Only && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium border border-emerald-200 dark:border-emerald-800">
@@ -199,6 +222,7 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
             onClick={() =>
               onFilterChange({
                 ...filters,
+                keyword: '',
                 vegOnly: false,
                 wheelchairOnly: false,
                 open24x7Only: false,
@@ -213,13 +237,12 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
         </div>
       )}
 
-      {/* Overpass API Error Banner */}
       {!isLoading && errorMessage && (
         <div className="mb-6 p-5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-900 dark:text-rose-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
             <div className="text-xs sm:text-sm">
-              <p className="font-bold">Overpass API Request Failed</p>
+              <p className="font-bold">Location Discovery Error</p>
               <p className="opacity-90 mt-0.5">{errorMessage}</p>
             </div>
           </div>
@@ -233,7 +256,6 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
         </div>
       )}
 
-      {/* Loading Skeletons */}
       {isLoading && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -254,17 +276,16 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
         </div>
       )}
 
-      {/* Empty State */}
       {!isLoading && !errorMessage && places.length === 0 && (
         <div className="text-center py-14 px-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm max-w-2xl mx-auto">
           <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 mx-auto flex items-center justify-center mb-4">
             <AlertCircle className="w-7 h-7" />
           </div>
           <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-            No {meta.label.toLowerCase()} found within {filters.radius / 1000} km
+            No matching places found
           </h3>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-            OpenStreetMap coverage varies by area. Try expanding the search radius or resetting filters.
+            Try expanding the search radius, switching to All Mapped Places, or clearing keyword/tag filters.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
@@ -289,6 +310,7 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
                 onClick={() =>
                   onFilterChange({
                     ...filters,
+                    keyword: '',
                     vegOnly: false,
                     wheelchairOnly: false,
                     open24x7Only: false,
@@ -305,7 +327,6 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
         </div>
       )}
 
-      {/* Results Grid */}
       {!isLoading && places.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {places.map((place) => (

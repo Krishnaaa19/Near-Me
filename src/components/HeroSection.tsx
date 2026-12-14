@@ -1,23 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Crosshair,
+  History,
   Loader2,
   MapPin,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
-  AutocompleteSuggestion,
+  AddressSuggestion,
   GeolocationStatus,
   LocationCoords,
   SearchFilters,
 } from '../types';
 import { PRESET_CITIES, parseSmartSearch } from '../utils/geoUtils';
-import {
-  geocodeAddressNominatim,
-  searchNominatimAddresses,
-} from '../services/osmApiService';
+import { searchNominatimExplicit } from '../services/osmApiService';
+import { storageService } from '../services/storageService';
 
 interface HeroSectionProps {
   searchCenter: LocationCoords;
@@ -47,50 +47,44 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   geoStatus,
   onSearchSubmit,
 }) => {
+  const [searchMode, setSearchMode] = useState<'address' | 'keyword'>('address');
   const [searchInput, setSearchInput] = useState('');
-  const [suggestions, setSuggestions] = useState<AutocompleteSuggestion[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [isSearchingAddress, setIsSearchingAddress] = useState(false);
-  const [addressError, setAddressError] = useState<string | null>(null);
+  const [nominatimResults, setNominatimResults] = useState<AddressSuggestion[]>([]);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [isSearchingNominatim, setIsSearchingNominatim] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
   const searchContainerRef = useRef<HTMLDivElement>(null);
-  const autocompleteAbortRef = useRef<AbortController | null>(null);
+  const nominatimAbortRef = useRef<AbortController | null>(null);
 
-  // Debounced Nominatim address autocomplete
-  useEffect(() => {
-    const trimmed = searchInput.trim();
-    if (trimmed.length < 2) {
-      setSuggestions([]);
-      setShowSuggestions(false);
-      setAddressError(null);
-      return;
-    }
+  // Instant zero-network local suggestions from preset cities and recent searches only
+  const localSuggestions = useMemo(() => {
+    const q = searchInput.trim().toLowerCase();
+    if (searchMode !== 'address' || q.length < 2) return [];
 
-    const timer = window.setTimeout(async () => {
-      autocompleteAbortRef.current?.abort();
-      const controller = new AbortController();
-      autocompleteAbortRef.current = controller;
+    const cityMatches = PRESET_CITIES.filter((c) =>
+      `${c.name} ${c.coords.name || ''}`.toLowerCase().includes(q)
+    ).map((c) => ({
+      id: `preset-${c.name}`,
+      label: c.coords.name || c.name,
+      sublabel: c.tagline,
+      coords: c.coords,
+      kind: 'preset' as const,
+    }));
 
-      setIsSearchingAddress(true);
-      setAddressError(null);
+    const recentMatches = storageService
+      .getRecentSearches()
+      .filter((r) => r.toLowerCase().includes(q))
+      .slice(0, 3)
+      .map((r) => ({
+        id: `recent-${r}`,
+        label: r,
+        sublabel: 'Recent search (press Enter to query Nominatim)',
+        kind: 'recent' as const,
+      }));
 
-      try {
-        const results = await searchNominatimAddresses(trimmed, controller.signal);
-        setSuggestions(results);
-        setShowSuggestions(results.length > 0);
-      } catch (err: unknown) {
-        if ((err as Error)?.name !== 'AbortError') {
-          setSuggestions([]);
-        }
-      } finally {
-        setIsSearchingAddress(false);
-      }
-    }, 400);
-
-    return () => {
-      window.clearTimeout(timer);
-      autocompleteAbortRef.current?.abort();
-    };
-  }, [searchInput]);
+    return [...cityMatches, ...recentMatches].slice(0, 5);
+  }, [searchInput, searchMode]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -98,27 +92,39 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         searchContainerRef.current &&
         !searchContainerRef.current.contains(event.target as Node)
       ) {
-        setShowSuggestions(false);
+        setShowDropdown(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleSelectSuggestion = (suggestion: AutocompleteSuggestion) => {
-    setSearchInput(suggestion.description);
-    setShowSuggestions(false);
-    setAddressError(null);
-    onLocationChange(suggestion.coords);
-    onSearchSubmit(suggestion.description);
+  useEffect(() => {
+    return () => nominatimAbortRef.current?.abort();
+  }, []);
+
+  const handleSelectNominatimResult = (item: AddressSuggestion) => {
+    setSearchInput(item.description);
+    setNominatimResults([]);
+    setShowDropdown(false);
+    setSearchError(null);
+    onLocationChange(item.coords);
+    onSearchSubmit(item.description);
   };
 
-  const handleExecuteSearch = async (queryOverride?: string) => {
-    const raw = (queryOverride ?? searchInput).trim();
-    if (!raw) return;
+  // Explicit submit only: respects Nominatim's public usage policy (zero keystroke requests)
+  const handleExplicitSearch = async (overrideQuery?: string) => {
+    const raw = (overrideQuery ?? searchInput).trim();
+    setSearchError(null);
 
-    setShowSuggestions(false);
-    setAddressError(null);
+    if (searchMode === 'keyword') {
+      setShowDropdown(false);
+      onFilterChange({ ...filters, keyword: raw });
+      if (raw) onSearchSubmit(raw);
+      return;
+    }
+
+    if (!raw) return;
 
     const parsed = parseSmartSearch(raw);
     if (parsed.category || parsed.radiusMeters) {
@@ -130,35 +136,52 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
     }
 
     if (parsed.isNearMe) {
+      setShowDropdown(false);
       onUseCurrentLocation();
       onSearchSubmit(raw);
       return;
     }
 
-    const targetQuery =
+    const addressQuery =
       parsed.locationQuery || (!parsed.category ? raw : '');
 
-    if (targetQuery) {
-      setIsSearchingAddress(true);
-      try {
-        const coords = await geocodeAddressNominatim(targetQuery);
-        if (coords) {
-          onLocationChange(coords);
-        } else {
-          setAddressError(
-            `No matching address or city found for "${targetQuery}". Try a more specific place name.`
-          );
-        }
-      } catch {
-        setAddressError(
-          'Unable to reach Nominatim address search right now. Please try again.'
-        );
-      } finally {
-        setIsSearchingAddress(false);
-      }
+    if (!addressQuery) {
+      setShowDropdown(false);
+      onSearchSubmit(raw);
+      return;
     }
 
-    onSearchSubmit(raw);
+    nominatimAbortRef.current?.abort();
+    const controller = new AbortController();
+    nominatimAbortRef.current = controller;
+
+    setIsSearchingNominatim(true);
+    try {
+      const results = await searchNominatimExplicit(
+        addressQuery,
+        controller.signal
+      );
+      if (results.length === 0) {
+        setNominatimResults([]);
+        setShowDropdown(false);
+        setSearchError(
+          `No matching address or landmark found for "${addressQuery}".`
+        );
+      } else if (results.length === 1) {
+        handleSelectNominatimResult(results[0]);
+      } else {
+        setNominatimResults(results);
+        setShowDropdown(true);
+      }
+    } catch (err: unknown) {
+      if ((err as Error)?.name !== 'AbortError') {
+        setSearchError(
+          'Unable to reach Nominatim search service right now. Please try again.'
+        );
+      }
+    } finally {
+      setIsSearchingNominatim(false);
+    }
   };
 
   const isLocating = geoStatus.state === 'locating';
@@ -170,21 +193,55 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-100/80 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-semibold mb-5 shadow-sm">
           <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <span>100% Open-Source Maps — OpenStreetMap, Overpass &amp; Nominatim</span>
+          <span>OpenStreetMap • Overpass API • Nominatim • Wikipedia Geo</span>
         </div>
 
         <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight sm:leading-none mb-4">
-          Discover Essential Places{' '}
+          Explore Real-World Places{' '}
           <span className="bg-gradient-to-r from-indigo-600 via-purple-600 to-emerald-600 bg-clip-text text-transparent">
-            Around You
+            Anywhere
           </span>
         </h1>
 
-        <p className="max-w-2xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-400 mb-8 font-normal">
-          Find restaurants, cafes, hotels, temples, hospitals, pharmacies, ATMs, shopping &amp; attractions using live OpenStreetMap data—no API key required.
+        <p className="max-w-2xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-400 mb-6 font-normal">
+          Discover amenities, parks, transit stations, shops, landmarks, healthcare, and worship places using open geographic data—no API key needed.
         </p>
 
-        {/* Address Search Bar & Geolocation Trigger */}
+        {/* Search Mode Switcher */}
+        <div className="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80 mb-3 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => {
+              setSearchMode('address');
+              setSearchError(null);
+            }}
+            className={`px-3.5 py-1.5 rounded-lg transition-all ${
+              searchMode === 'address'
+                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Jump to City / Address
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSearchMode('keyword');
+              setNominatimResults([]);
+              setShowDropdown(false);
+              setSearchError(null);
+            }}
+            className={`px-3.5 py-1.5 rounded-lg transition-all ${
+              searchMode === 'keyword'
+                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Search Place / Keyword in Area
+          </button>
+        </div>
+
+        {/* Main Search Box */}
         <div
           ref={searchContainerRef}
           className="relative max-w-3xl mx-auto bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200/90 dark:border-slate-800 p-2 sm:p-2.5 transition-all focus-within:ring-2 focus-within:ring-indigo-500/50"
@@ -195,20 +252,58 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               <input
                 type="text"
                 value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setNominatimResults([]);
+                  if (searchMode === 'address' && e.target.value.trim().length >= 2) {
+                    setShowDropdown(true);
+                  } else {
+                    setShowDropdown(false);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
-                    handleExecuteSearch();
+                    handleExplicitSearch();
                   }
                 }}
                 onFocus={() => {
-                  if (suggestions.length > 0) setShowSuggestions(true);
+                  if (
+                    nominatimResults.length > 0 ||
+                    localSuggestions.length > 0
+                  ) {
+                    setShowDropdown(true);
+                  }
                 }}
-                placeholder="Search any city or address (e.g. 'Charminar, Hyderabad', 'Hospitals near Pune')..."
-                aria-label="Search city or address"
-                className="w-full py-3 pl-3 pr-4 text-sm sm:text-base bg-transparent text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+                placeholder={
+                  searchMode === 'address'
+                    ? "Enter city, neighborhood, or address & press Search (e.g. 'Connaught Place, Delhi')..."
+                    : "Search any place name or type nearby (e.g. 'Metro', 'Park', 'Library', 'Petrol')..."
+                }
+                aria-label={
+                  searchMode === 'address'
+                    ? 'Search city or address'
+                    : 'Search place keyword'
+                }
+                className="w-full py-3 pl-3 pr-8 text-sm sm:text-base bg-transparent text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
               />
-              {isSearchingAddress && (
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setNominatimResults([]);
+                    setShowDropdown(false);
+                    if (filters.keyword) {
+                      onFilterChange({ ...filters, keyword: '' });
+                    }
+                  }}
+                  className="p-1 mr-1 text-slate-400 hover:text-slate-600"
+                  aria-label="Clear search"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+              {isSearchingNominatim && (
                 <Loader2 className="w-4 h-4 text-indigo-500 animate-spin mr-3 shrink-0" />
               )}
             </div>
@@ -230,7 +325,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
             <button
               type="button"
-              onClick={() => handleExecuteSearch()}
+              onClick={() => handleExplicitSearch()}
               className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-600/30 transition-all shrink-0"
             >
               <Search className="w-4 h-4" />
@@ -238,54 +333,100 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             </button>
           </div>
 
-          {/* Nominatim Autocomplete Suggestions */}
-          {showSuggestions && suggestions.length > 0 && (
-            <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden z-50 text-left animate-fade-in">
-              <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center justify-between">
-                <span>Address &amp; Location Matches</span>
-                <span className="text-[10px] font-normal">Nominatim OSM</span>
+          {/* Results / Local Quick-Match Dropdown */}
+          {showDropdown &&
+            (nominatimResults.length > 0 || localSuggestions.length > 0) && (
+              <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden z-50 text-left animate-fade-in">
+                {nominatimResults.length > 0 ? (
+                  <>
+                    <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center justify-between">
+                      <span>Select a Nominatim Match</span>
+                      <span className="text-[10px] font-normal">Nominatim OSM</span>
+                    </div>
+                    <ul className="py-1">
+                      {nominatimResults.map((item) => (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectNominatimResult(item)}
+                            className="w-full flex items-start gap-3 px-4 py-2.5 hover:bg-indigo-50/70 dark:hover:bg-slate-800/80 transition-colors text-left"
+                          >
+                            <MapPin className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
+                                {item.mainText}
+                              </p>
+                              {item.secondaryText && (
+                                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                  {item.secondaryText}
+                                </p>
+                              )}
+                            </div>
+                            {item.sourceLabel && (
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 shrink-0">
+                                {item.sourceLabel}
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <>
+                    <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center justify-between">
+                      <span>Quick Local Matches</span>
+                      <span className="text-[10px] font-normal">
+                        Press Search for worldwide Nominatim lookup
+                      </span>
+                    </div>
+                    <ul className="py-1">
+                      {localSuggestions.map((item) => (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (item.kind === 'preset' && item.coords) {
+                                setSearchInput(item.label);
+                                setShowDropdown(false);
+                                onLocationChange(item.coords);
+                              } else {
+                                setSearchInput(item.label);
+                                handleExplicitSearch(item.label);
+                              }
+                            }}
+                            className="w-full flex items-start gap-3 px-4 py-2.5 hover:bg-indigo-50/70 dark:hover:bg-slate-800/80 transition-colors text-left"
+                          >
+                            {item.kind === 'recent' ? (
+                              <History className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <MapPin className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
+                                {item.label}
+                              </p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {item.sublabel}
+                              </p>
+                            </div>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
               </div>
-              <ul className="py-1">
-                {suggestions.map((item) => (
-                  <li key={item.placeId}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectSuggestion(item)}
-                      className="w-full flex items-start gap-3 px-4 py-2.5 hover:bg-indigo-50/70 dark:hover:bg-slate-800/80 transition-colors text-left"
-                    >
-                      <MapPin className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate">
-                          {item.mainText}
-                        </p>
-                        {item.secondaryText && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                            {item.secondaryText}
-                          </p>
-                        )}
-                      </div>
-                      {item.categoryHint && (
-                        <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 shrink-0">
-                          {item.categoryHint}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+            )}
         </div>
 
-        {/* Inline Geolocation or Address Error Notice */}
-        {(geoStatus.state === 'error' && geoStatus.errorMessage) || addressError ? (
+        {(geoStatus.state === 'error' && geoStatus.errorMessage) || searchError ? (
           <div className="mt-4 max-w-3xl mx-auto p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs sm:text-sm flex items-start gap-2.5 text-left">
             <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <span>{addressError || geoStatus.errorMessage}</span>
+            <span>{searchError || geoStatus.errorMessage}</span>
           </div>
         ) : null}
 
-        {/* Active Reference Point & Radius Selector */}
         <div className="mt-5 flex flex-wrap items-center justify-center gap-3 sm:gap-4 text-xs sm:text-sm">
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm text-slate-700 dark:text-slate-300">
             <MapPin className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
@@ -327,7 +468,6 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
         </div>
 
-        {/* Quick City Shortcuts */}
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
           <span className="text-xs text-slate-500 dark:text-slate-400 font-medium mr-1">
             Quick Cities:

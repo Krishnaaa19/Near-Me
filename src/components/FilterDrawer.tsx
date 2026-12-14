@@ -39,6 +39,8 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
     onFilterChange({
       ...filters,
       radius: 5000,
+      keyword: '',
+      includeWikipedia: true,
       vegOnly: false,
       wheelchairOnly: false,
       open24x7Only: false,
@@ -143,11 +145,33 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
               </div>
             </div>
 
-            {/* OSM Tag Toggles */}
+            {/* OSM Tag & Data Source Toggles */}
             <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
               <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                OpenStreetMap Tag Filters
+                Data Sources &amp; Tag Filters
               </p>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                <div>
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    Include Wikipedia Landmarks
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Enrich parks, heritage, civic &amp; transit discovery
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={filters.includeWikipedia}
+                  onChange={(e) =>
+                    onFilterChange({
+                      ...filters,
+                      includeWikipedia: e.target.checked,
+                    })
+                  }
+                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                />
+              </label>
 
               <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
                 <div>

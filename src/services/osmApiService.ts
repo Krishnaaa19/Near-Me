@@ -1,6 +1,7 @@
 import {
-  AutocompleteSuggestion,
+  AddressSuggestion,
   LocationCoords,
+  MapBounds,
   OsmElementType,
   Place,
   PlaceCategory,
@@ -17,9 +18,11 @@ import {
 import { storageService } from './storageService';
 
 export const OSM_CONFIG = {
-  overpassEndpoint:
+  overpassEndpoints: [
     import.meta.env.VITE_OVERPASS_ENDPOINT?.trim() ||
-    'https://overpass-api.de/api/interpreter',
+      'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+  ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i),
   nominatimEndpoint:
     import.meta.env.VITE_NOMINATIM_ENDPOINT?.trim() ||
     'https://nominatim.openstreetmap.org',
@@ -29,7 +32,8 @@ export const OSM_CONFIG = {
 };
 
 const placesCache = new Map<string, { timestamp: number; places: Place[] }>();
-const nominatimCache = new Map<string, AutocompleteSuggestion[]>();
+const nominatimSearchCache = new Map<string, AddressSuggestion[]>();
+const reverseGeocodeCache = new Map<string, string | null>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface OverpassElement {
@@ -41,9 +45,6 @@ interface OverpassElement {
   tags?: Record<string, string>;
 }
 
-/**
- * Validates coordinates and radius before inserting into an Overpass query.
- */
 export function validateQueryParams(
   lat: number,
   lng: number,
@@ -66,34 +67,96 @@ export function validateQueryParams(
   };
 }
 
-/**
- * Builds a parameterized, category-specific Overpass QL query.
- */
-export function buildOverpassQuery(
-  category: PlaceCategory,
-  rawLat: number,
-  rawLng: number,
-  rawRadius: number,
-  hinduTemplesOnly = false
-): string {
-  const { lat, lng, radius } = validateQueryParams(rawLat, rawLng, rawRadius);
-  const config = CATEGORY_CONFIG[category];
+export function validateBounds(bounds: MapBounds): MapBounds {
+  const south = Math.max(-90, Math.min(90, Number(bounds.south.toFixed(6))));
+  const north = Math.max(-90, Math.min(90, Number(bounds.north.toFixed(6))));
+  const west = Math.max(-180, Math.min(180, Number(bounds.west.toFixed(6))));
+  const east = Math.max(-180, Math.min(180, Number(bounds.east.toFixed(6))));
 
-  const statements: string[] = [];
-  for (const { key, value } of config.osmTagPairs) {
-    const extraFilter =
-      category === 'temple' && hinduTemplesOnly ? '["religion"="hindu"]' : '';
-    const filterExpr = `["${key}"="${value}"]${extraFilter}(around:${radius},${lat},${lng})`;
-    statements.push(`  node${filterExpr};`);
-    statements.push(`  way${filterExpr};`);
-    statements.push(`  relation${filterExpr};`);
+  if (
+    !Number.isFinite(south) ||
+    !Number.isFinite(north) ||
+    !Number.isFinite(west) ||
+    !Number.isFinite(east) ||
+    south >= north
+  ) {
+    throw new Error('Invalid map viewport bounds.');
   }
+  return { south, west, north, east };
+}
+
+function sanitizeOverpassRegex(input: string): string {
+  return input
+    .trim()
+    .replace(/[\\^$.*+?()[\]{}|"']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .slice(0, 60);
+}
+
+/**
+ * Builds a parameterized Overpass QL query using either radius `(around:...)`
+ * or viewport bounding box `(south,west,north,east)`, with optional POI keyword.
+ */
+export function buildOverpassQuery(options: {
+  category: PlaceCategory;
+  lat: number;
+  lng: number;
+  radius: number;
+  bounds?: MapBounds | null;
+  keyword?: string;
+  hinduTemplesOnly?: boolean;
+}): string {
+  const { lat, lng, radius } = validateQueryParams(
+    options.lat,
+    options.lng,
+    options.radius
+  );
+
+  const areaFilter = options.bounds
+    ? (() => {
+        const b = validateBounds(options.bounds);
+        return `(${b.south},${b.west},${b.north},${b.east})`;
+      })()
+    : `(around:${radius},${lat},${lng})`;
+
+  const safeKeyword = options.keyword ? sanitizeOverpassRegex(options.keyword) : '';
+  const statements: string[] = [];
+
+  if (safeKeyword.length >= 2) {
+    const kwRegex = safeKeyword;
+    statements.push(
+      `  nwr["name"~"${kwRegex}",i]["amenity"]${areaFilter};`,
+      `  nwr["name"~"${kwRegex}",i]["tourism"]${areaFilter};`,
+      `  nwr["name"~"${kwRegex}",i]["shop"]${areaFilter};`,
+      `  nwr["name"~"${kwRegex}",i]["leisure"]${areaFilter};`,
+      `  nwr["name"~"${kwRegex}",i]["historic"]${areaFilter};`,
+      `  nwr["name"~"${kwRegex}",i]["railway"]${areaFilter};`
+    );
+  } else {
+    const config = CATEGORY_CONFIG[options.category];
+    for (const { key, value } of config.osmTagPairs) {
+      const extraFilter =
+        options.category === 'temple' && options.hinduTemplesOnly
+          ? '["religion"="hindu"]'
+          : '';
+      // For broad "all" queries, require a name tag to surface meaningful mapped POIs
+      const nameGuard = options.category === 'all' ? '["name"]' : '';
+      const filterExpr = `["${key}"="${value}"]${extraFilter}${nameGuard}${areaFilter}`;
+      statements.push(`  node${filterExpr};`);
+      statements.push(`  way${filterExpr};`);
+      if (options.category !== 'all') {
+        statements.push(`  relation${filterExpr};`);
+      }
+    }
+  }
+
+  const limitClause = options.category === 'all' ? 'out center tags 180;' : 'out center tags;';
 
   return `[out:json][timeout:25];
 (
 ${statements.join('\n')}
 );
-out center tags;`;
+${limitClause}`;
 }
 
 function formatTagLabel(raw: string): string {
@@ -105,6 +168,59 @@ function formatTagLabel(raw: string): string {
     .join(' ');
 }
 
+/**
+ * Infers the app PlaceCategory from arbitrary OSM tags returned by "all" or keyword queries.
+ */
+export function inferCategoryFromOsmTags(
+  tags: Record<string, string>,
+  requestedCategory: PlaceCategory
+): PlaceCategory {
+  if (requestedCategory !== 'all') return requestedCategory;
+
+  if (tags.amenity === 'place_of_worship' || tags.tourism === 'place_of_worship') {
+    return 'temple';
+  }
+  if (['restaurant', 'fast_food', 'food_court'].includes(tags.amenity || '')) {
+    return 'restaurant';
+  }
+  if (['cafe', 'ice_cream'].includes(tags.amenity || '') || tags.shop === 'bakery') {
+    return 'cafe';
+  }
+  if (['hotel', 'hostel', 'guest_house', 'motel', 'resort'].includes(tags.tourism || '')) {
+    return 'hotel';
+  }
+  if (['hospital', 'clinic', 'doctors', 'dentist'].includes(tags.amenity || '')) {
+    return 'hospital';
+  }
+  if (tags.amenity === 'pharmacy') return 'pharmacy';
+  if (['atm', 'bank'].includes(tags.amenity || '')) return 'atm_bank';
+  if (tags.shop || tags.amenity === 'marketplace') return 'shopping';
+  if (tags.leisure || tags.natural) return 'park';
+  if (
+    tags.railway ||
+    tags.aeroway ||
+    ['bus_station', 'fuel', 'charging_station', 'parking'].includes(tags.amenity || '')
+  ) {
+    return 'transport';
+  }
+  if (
+    ['university', 'college', 'school', 'library', 'police', 'post_office', 'townhall'].includes(
+      tags.amenity || ''
+    )
+  ) {
+    return 'civic';
+  }
+  if (
+    tags.historic ||
+    ['attraction', 'museum', 'viewpoint'].includes(tags.tourism || '') ||
+    ['cinema', 'theatre'].includes(tags.amenity || '')
+  ) {
+    return 'attraction';
+  }
+
+  return 'attraction';
+}
+
 function deriveSubCategory(
   category: PlaceCategory,
   tags: Record<string, string>
@@ -114,7 +230,15 @@ function deriveSubCategory(
     if (tags.religion) return `${formatTagLabel(tags.religion)} Place of Worship`;
     return 'Place of Worship';
   }
-  const rawTag = tags.amenity || tags.tourism || tags.shop;
+  const rawTag =
+    tags.amenity ||
+    tags.tourism ||
+    tags.leisure ||
+    tags.shop ||
+    tags.historic ||
+    tags.railway ||
+    tags.aeroway ||
+    tags.natural;
   if (rawTag) {
     return rawTag
       .split('_')
@@ -161,6 +285,9 @@ function buildOsmAmenities(tags: Record<string, string>): string[] {
     items.push('Vegan Options');
   }
   if (tags.fee === 'no') items.push('Free Entry');
+  if (tags.building && tags.building !== 'yes') {
+    items.push(`Building: ${formatTagLabel(tags.building)}`);
+  }
   return items;
 }
 
@@ -174,7 +301,7 @@ function normalizeWebsite(raw?: string): string | undefined {
 
 function combineAbortSignals(
   externalSignal?: AbortSignal,
-  timeoutMs = 20000
+  timeoutMs = 22000
 ): { signal: AbortSignal; cleanup: () => void } {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -198,22 +325,34 @@ function combineAbortSignals(
 }
 
 /**
- * Fetches nearby OpenStreetMap POIs for a single validated category via Overpass API.
+ * Fetches nearby or viewport-bounded OpenStreetMap POIs via Overpass API
+ * with automatic mirror failover if the primary endpoint is busy/unavailable.
  */
-export async function searchNearbyPlacesOverpass(
-  center: LocationCoords,
-  filters: SearchFilters,
+export async function searchOverpassPlaces(
+  options: {
+    center: LocationCoords;
+    filters: SearchFilters;
+    bounds?: MapBounds | null;
+  },
   externalSignal?: AbortSignal
 ): Promise<Place[]> {
+  const { center, filters, bounds } = options;
   const { lat, lng, radius } = validateQueryParams(
     center.lat,
     center.lng,
     filters.radius
   );
 
-  const cacheKey = `${filters.category}:${filters.hinduTemplesOnly ? 'hindu' : 'all'}:${lat.toFixed(
+  const boundsKey = bounds
+    ? `${bounds.south.toFixed(3)},${bounds.west.toFixed(3)},${bounds.north.toFixed(
+        3
+      )},${bounds.east.toFixed(3)}`
+    : `r:${radius}`;
+
+  const kwKey = filters.keyword.trim().toLowerCase();
+  const cacheKey = `${filters.category}:${filters.hinduTemplesOnly ? 'h' : 'a'}:${kwKey}:${lat.toFixed(
     4
-  )}:${lng.toFixed(4)}:${radius}`;
+  )}:${lng.toFixed(4)}:${boundsKey}`;
 
   const cached = placesCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
@@ -229,45 +368,62 @@ export async function searchNearbyPlacesOverpass(
     }));
   }
 
-  const query = buildOverpassQuery(
-    filters.category,
+  const query = buildOverpassQuery({
+    category: filters.category,
     lat,
     lng,
     radius,
-    filters.category === 'temple' && filters.hinduTemplesOnly
-  );
-
-  const { signal, cleanup } = combineAbortSignals(externalSignal, 22000);
+    bounds,
+    keyword: filters.keyword,
+    hinduTemplesOnly: filters.hinduTemplesOnly,
+  });
 
   let elements: OverpassElement[] = [];
-  try {
-    const response = await fetch(OSM_CONFIG.overpassEndpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-      },
-      body: `data=${encodeURIComponent(query)}`,
-      signal,
-    });
+  let lastError: Error | null = null;
 
-    if (!response.ok) {
-      if (response.status === 429) {
-        throw new Error(
-          'Overpass API rate limit reached. Please wait a few seconds and try again.'
-        );
+  for (const endpoint of OSM_CONFIG.overpassEndpoints) {
+    const { signal, cleanup } = combineAbortSignals(externalSignal, 22000);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal,
+      });
+
+      if (!response.ok) {
+        if (response.status === 429) {
+          throw new Error(
+            'Overpass API rate limit reached. Try again in a few seconds.'
+          );
+        }
+        if (response.status === 504 || response.status === 408) {
+          throw new Error(
+            'Overpass API timed out for this area. Try a smaller radius or specific category.'
+          );
+        }
+        throw new Error(`Overpass API returned HTTP ${response.status}.`);
       }
-      if (response.status === 504 || response.status === 408) {
-        throw new Error(
-          'Overpass API timed out for this area. Try a smaller radius (1–3 km).'
-        );
+
+      const data = (await response.json()) as { elements?: OverpassElement[] };
+      elements = Array.isArray(data.elements) ? data.elements : [];
+      lastError = null;
+      break;
+    } catch (err: unknown) {
+      if (externalSignal?.aborted) {
+        throw err;
       }
-      throw new Error(`Overpass API returned HTTP ${response.status}.`);
+      lastError =
+        err instanceof Error ? err : new Error('Overpass API request failed.');
+    } finally {
+      cleanup();
     }
+  }
 
-    const data = (await response.json()) as { elements?: OverpassElement[] };
-    elements = Array.isArray(data.elements) ? data.elements : [];
-  } finally {
-    cleanup();
+  if (lastError && elements.length === 0) {
+    throw lastError;
   }
 
   const seenOsmObjects = new Set<string>();
@@ -284,7 +440,8 @@ export async function searchNearbyPlacesOverpass(
     if (typeof elLat !== 'number' || typeof elLng !== 'number') continue;
 
     const tags = el.tags || {};
-    const subCategory = deriveSubCategory(filters.category, tags);
+    const category = inferCategoryFromOsmTags(tags, filters.category);
+    const subCategory = deriveSubCategory(category, tags);
     const officialName = (
       tags.name ||
       tags['name:en'] ||
@@ -298,6 +455,8 @@ export async function searchNearbyPlacesOverpass(
 
     const distanceKm = calculateDistanceKm(lat, lng, elLat, elLng);
     const id = `osm-${el.type}-${el.id}`;
+    const osmUrl = getOsmObjectUrl(el.type, el.id);
+
     const cuisineRaw = tags.cuisine;
     const cuisineType = cuisineRaw
       ? cuisineRaw
@@ -307,14 +466,23 @@ export async function searchNearbyPlacesOverpass(
           .join(', ')
       : undefined;
 
+    const wikipediaTag = tags.wikipedia?.trim() || undefined;
+
     places.push({
       id,
+      source: 'overpass',
       osmType: el.type,
       osmId: el.id,
-      osmUrl: getOsmObjectUrl(el.type, el.id),
+      sourceUrl: osmUrl,
+      osmUrl,
+      wikipediaTag,
+      thumbnailUrl:
+        tags.image && tags.image.startsWith('https://')
+          ? tags.image
+          : undefined,
       name: displayName,
       hasOfficialName,
-      category: filters.category,
+      category,
       subCategory,
       religion: tags.religion ? formatTagLabel(tags.religion) : undefined,
       address: buildOsmAddress(tags),
@@ -341,66 +509,6 @@ export async function searchNearbyPlacesOverpass(
   return places;
 }
 
-/**
- * Applies user filters & sorting to OpenStreetMap results.
- */
-export function applyPlaceFiltersAndSort(
-  input: Place[],
-  filters: SearchFilters
-): Place[] {
-  let list = [...input];
-
-  const maxKm = filters.radius / 1000;
-  list = list.filter((p) => p.distanceKm <= maxKm + 0.05);
-
-  if (filters.category === 'temple' && filters.hinduTemplesOnly) {
-    list = list.filter(
-      (p) => p.religion?.toLowerCase() === 'hindu'
-    );
-  }
-
-  if (filters.vegOnly) {
-    list = list.filter((p) => p.isVegetarian === true);
-  }
-
-  if (filters.wheelchairOnly) {
-    list = list.filter((p) => p.wheelchairAccessible === true);
-  }
-
-  if (filters.open24x7Only) {
-    list = list.filter((p) => p.is24x7 === true);
-  }
-
-  if (filters.hasContactOnly) {
-    list = list.filter((p) => Boolean(p.phoneNumber || p.website));
-  }
-
-  if (filters.sortBy === 'nearest') {
-    list.sort((a, b) => a.distanceKm - b.distanceKm);
-  } else if (filters.sortBy === 'name') {
-    list.sort((a, b) => {
-      if (a.hasOfficialName !== b.hasOfficialName) {
-        return a.hasOfficialName ? -1 : 1;
-      }
-      return a.name.localeCompare(b.name);
-    });
-  } else {
-    // 'completeness': rank named entries with address/contact/hours first, then nearest
-    const score = (p: Place) =>
-      (p.hasOfficialName ? 4 : 0) +
-      (p.address ? 2 : 0) +
-      (p.phoneNumber ? 1 : 0) +
-      (p.website ? 1 : 0) +
-      (p.openingHours ? 1 : 0);
-    list.sort((a, b) => {
-      const diff = score(b) - score(a);
-      return diff !== 0 ? diff : a.distanceKm - b.distanceKm;
-    });
-  }
-
-  return list;
-}
-
 interface NominatimSearchResult {
   place_id: number;
   display_name: string;
@@ -408,7 +516,6 @@ interface NominatimSearchResult {
   lon: string;
   name?: string;
   type?: string;
-  category?: string;
   address?: {
     suburb?: string;
     neighbourhood?: string;
@@ -421,21 +528,22 @@ interface NominatimSearchResult {
 }
 
 /**
- * Searches addresses, cities, and landmarks using Nominatim (/search).
+ * Explicit address/city/landmark search via Nominatim (/search).
+ * Respects Nominatim usage policy: invoked ONLY on explicit user submit, never on keystrokes.
  */
-export async function searchNominatimAddresses(
+export async function searchNominatimExplicit(
   query: string,
   externalSignal?: AbortSignal
-): Promise<AutocompleteSuggestion[]> {
+): Promise<AddressSuggestion[]> {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
 
   const cacheKey = trimmed.toLowerCase();
-  if (nominatimCache.has(cacheKey)) {
-    return nominatimCache.get(cacheKey)!;
+  if (nominatimSearchCache.has(cacheKey)) {
+    return nominatimSearchCache.get(cacheKey)!;
   }
 
-  const { signal, cleanup } = combineAbortSignals(externalSignal, 8000);
+  const { signal, cleanup } = combineAbortSignals(externalSignal, 9000);
   try {
     const url = `${OSM_CONFIG.nominatimEndpoint}/search?format=jsonv2&q=${encodeURIComponent(
       trimmed
@@ -447,11 +555,11 @@ export async function searchNominatimAddresses(
     });
 
     if (!res.ok) {
-      throw new Error(`Nominatim HTTP ${res.status}`);
+      throw new Error(`Nominatim search returned HTTP ${res.status}`);
     }
 
     const data = (await res.json()) as NominatimSearchResult[];
-    const suggestions: AutocompleteSuggestion[] = data
+    const suggestions: AddressSuggestion[] = data
       .map((item) => {
         const lat = parseFloat(item.lat);
         const lng = parseFloat(item.lon);
@@ -463,13 +571,11 @@ export async function searchNominatimAddresses(
         const shortName = parts.slice(0, 2).join(', ');
 
         return {
-          placeId: `nominatim-${item.place_id}`,
+          id: `nominatim-${item.place_id}`,
           description: item.display_name,
           mainText,
           secondaryText,
-          categoryHint: item.type
-            ? formatTagLabel(item.type)
-            : undefined,
+          sourceLabel: item.type ? formatTagLabel(item.type) : 'Nominatim',
           coords: {
             lat,
             lng,
@@ -477,11 +583,11 @@ export async function searchNominatimAddresses(
             address: item.display_name,
             isUserGps: false,
           },
-        } as AutocompleteSuggestion;
+        } as AddressSuggestion;
       })
-      .filter((s): s is AutocompleteSuggestion => s !== null);
+      .filter((s): s is AddressSuggestion => s !== null);
 
-    nominatimCache.set(cacheKey, suggestions);
+    nominatimSearchCache.set(cacheKey, suggestions);
     return suggestions;
   } finally {
     cleanup();
@@ -489,44 +595,42 @@ export async function searchNominatimAddresses(
 }
 
 /**
- * Resolves a single address/city string to coordinates via Nominatim.
- */
-export async function geocodeAddressNominatim(
-  query: string,
-  externalSignal?: AbortSignal
-): Promise<LocationCoords | null> {
-  const results = await searchNominatimAddresses(query, externalSignal);
-  return results.length > 0 ? results[0].coords : null;
-}
-
-/**
- * Reverse geocodes coordinates to a readable place label via Nominatim (/reverse).
+ * Reverse geocodes coordinates to an approximate address via Nominatim (/reverse).
  */
 export async function reverseGeocodeNominatim(
   lat: number,
   lng: number,
   externalSignal?: AbortSignal
 ): Promise<string | null> {
-  const { signal, cleanup } = combineAbortSignals(externalSignal, 6000);
+  const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  if (reverseGeocodeCache.has(cacheKey)) {
+    return reverseGeocodeCache.get(cacheKey) ?? null;
+  }
+
+  const { signal, cleanup } = combineAbortSignals(externalSignal, 7000);
   try {
-    const url = `${OSM_CONFIG.nominatimEndpoint}/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=14`;
+    const url = `${OSM_CONFIG.nominatimEndpoint}/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16`;
     const res = await fetch(url, {
       headers: { Accept: 'application/json' },
       signal,
     });
     if (!res.ok) return null;
+
     const data = (await res.json()) as NominatimSearchResult;
     const addr = data.address;
-    if (!addr) return data.display_name || null;
-    const label = [
-      addr.suburb || addr.neighbourhood,
-      addr.city || addr.town || addr.village,
-      addr.state,
-    ]
-      .filter(Boolean)
-      .slice(0, 2)
-      .join(', ');
-    return label || data.display_name || null;
+    const label = addr
+      ? [
+          addr.suburb || addr.neighbourhood,
+          addr.city || addr.town || addr.village,
+          addr.state,
+        ]
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(', ') || data.display_name
+      : data.display_name || null;
+
+    reverseGeocodeCache.set(cacheKey, label || null);
+    return label || null;
   } catch {
     return null;
   } finally {
@@ -606,10 +710,6 @@ function formatOsrmInstruction(
   }
 }
 
-/**
- * Calculates real road/path directions via OSRM public demo server.
- * Throws if OSRM cannot return a route rather than fabricating fake steps.
- */
 export async function calculateOsrmDirections(
   origin: LocationCoords,
   destination: LocationCoords,

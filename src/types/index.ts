@@ -1,4 +1,5 @@
 export type PlaceCategory =
+  | 'all'
   | 'restaurant'
   | 'cafe'
   | 'hotel'
@@ -7,14 +8,26 @@ export type PlaceCategory =
   | 'pharmacy'
   | 'atm_bank'
   | 'shopping'
+  | 'park'
+  | 'transport'
+  | 'civic'
   | 'attraction';
 
 export type OsmElementType = 'node' | 'way' | 'relation';
 
+export type DataSourceId = 'overpass' | 'wikipedia' | 'nominatim';
+
+export interface MapBounds {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+}
+
 export interface LocationCoords {
   lat: number;
   lng: number;
-  accuracy?: number; // GPS accuracy in meters when obtained from Geolocation API
+  accuracy?: number; // GPS accuracy in meters from Browser Geolocation API
   address?: string;
   name?: string;
   isUserGps?: boolean;
@@ -22,9 +35,15 @@ export interface LocationCoords {
 
 export interface Place {
   id: string;
-  osmType: OsmElementType;
-  osmId: number;
-  osmUrl: string;
+  source: DataSourceId;
+  osmType?: OsmElementType;
+  osmId?: number;
+  sourceUrl: string; // OpenStreetMap object URL or Wikipedia article URL
+  osmUrl?: string;
+  wikipediaTag?: string; // e.g. "en:Charminar"
+  wikipediaUrl?: string;
+  summary?: string;
+  thumbnailUrl?: string;
   name: string;
   hasOfficialName: boolean;
   category: PlaceCategory;
@@ -32,7 +51,7 @@ export interface Place {
   religion?: string;
   address?: string;
   location: LocationCoords;
-  distanceKm: number; // computed from active reference center
+  distanceKm: number;
   phoneNumber?: string;
   website?: string;
   openingHours?: string;
@@ -48,6 +67,8 @@ export interface Place {
 export interface SearchFilters {
   category: PlaceCategory;
   radius: number; // in meters: 1000, 3000, 5000, 10000
+  keyword: string; // optional POI keyword filter/query
+  includeWikipedia: boolean;
   vegOnly: boolean;
   wheelchairOnly: boolean;
   open24x7Only: boolean;
@@ -76,16 +97,25 @@ export interface RouteDirections {
   geometry: Array<[number, number]>;
 }
 
-export interface AutocompleteSuggestion {
-  placeId: string;
+export interface AddressSuggestion {
+  id: string;
   description: string;
   mainText: string;
   secondaryText: string;
   coords: LocationCoords;
-  categoryHint?: string;
+  sourceLabel?: string;
 }
 
 export interface GeolocationStatus {
   state: 'idle' | 'locating' | 'granted' | 'error';
   errorMessage?: string;
+}
+
+export interface DiscoveryResult {
+  places: Place[];
+  sourceCounts: {
+    overpass: number;
+    wikipedia: number;
+  };
+  warnings: string[];
 }

@@ -30,10 +30,10 @@ export const AboutSection: React.FC = () => {
             <Map className="w-6 h-6" />
           </div>
           <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-            Leaflet &amp; OpenStreetMap Tiles
+            Leaflet, Clustering &amp; OSM Tiles
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Interactive maps powered by Leaflet and community-maintained OpenStreetMap tiles, featuring category-coded pins, popups, radius overlays, and responsive resizing.
+            Interactive maps powered by Leaflet, MarkerCluster for dense result sets, and OpenStreetMap tiles—supporting viewport searches, popups, and responsive resizing.
           </p>
         </div>
 
@@ -54,10 +54,10 @@ export const AboutSection: React.FC = () => {
             <Compass className="w-6 h-6" />
           </div>
           <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-            Overpass API Category Queries
+            Overpass API &amp; Wikipedia GeoSearch
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Category-specific Overpass QL queries discover real OpenStreetMap nodes, ways, and relations—displaying authentic tags, opening hours, contact links, and direct OSM object URLs without fabricated ratings or businesses.
+            Queries real OpenStreetMap amenities, parks, transit, shops, healthcare, civic buildings, and Wikipedia landmarks—displaying authentic tags, summaries, and direct source links without fabricated data.
           </p>
         </div>
 
@@ -66,10 +66,10 @@ export const AboutSection: React.FC = () => {
             <Globe className="w-6 h-6" />
           </div>
           <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-            Nominatim Geocoding &amp; OSRM Routes
+            Policy-Compliant Nominatim &amp; OSRM
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Address autocomplete and city lookups run through Nominatim, while driving, walking, and cycling turn-by-turn directions use OSRM&apos;s open routing engine.
+            Nominatim address search and reverse geocoding run only on explicit user actions (never on keystrokes), while OSRM provides driving, walking, and cycling directions.
           </p>
         </div>
       </div>

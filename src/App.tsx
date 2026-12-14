@@ -15,6 +15,7 @@ import {
   ActiveNavTab,
   GeolocationStatus,
   LocationCoords,
+  MapBounds,
   Place,
   PlaceCategory,
   SearchFilters,
@@ -22,10 +23,10 @@ import {
 import { calculateDistanceKm, PRESET_CITIES } from './utils/geoUtils';
 import { CATEGORY_LIST } from './utils/categoryConfig';
 import {
-  applyPlaceFiltersAndSort,
-  reverseGeocodeNominatim,
-  searchNearbyPlacesOverpass,
-} from './services/osmApiService';
+  applyDiscoveryFiltersAndSort,
+  discoverNearbyLocations,
+} from './services/locationDiscoveryService';
+import { reverseGeocodeNominatim } from './services/osmApiService';
 import { storageService } from './services/storageService';
 
 export const App: React.FC = () => {
@@ -34,19 +35,21 @@ export const App: React.FC = () => {
   );
   const [activeTab, setActiveTab] = useState<ActiveNavTab>('home');
 
-  // Initial search center (city view; never claimed as user's GPS location)
   const [searchCenter, setSearchCenter] = useState<LocationCoords>(
     PRESET_CITIES[0].coords
   );
-  // Real browser GPS location (null until user explicitly clicks "Use My Current Location")
+  const [activeViewportBounds, setActiveViewportBounds] =
+    useState<MapBounds | null>(null);
   const [userLocation, setUserLocation] = useState<LocationCoords | null>(null);
   const [geoStatus, setGeoStatus] = useState<GeolocationStatus>({
     state: 'idle',
   });
 
   const [filters, setFilters] = useState<SearchFilters>({
-    category: 'restaurant',
-    radius: 5000,
+    category: 'all',
+    radius: 3000,
+    keyword: '',
+    includeWikipedia: true,
     vegOnly: false,
     wheelchairOnly: false,
     open24x7Only: false,
@@ -56,6 +59,10 @@ export const App: React.FC = () => {
   });
 
   const [rawPlaces, setRawPlaces] = useState<Place[]>([]);
+  const [sourceCounts, setSourceCounts] = useState<{
+    overpass: number;
+    wikipedia: number;
+  }>({ overpass: 0, wikipedia: 0 });
   const [isLoadingPlaces, setIsLoadingPlaces] = useState<boolean>(true);
   const [placesError, setPlacesError] = useState<string | null>(null);
 
@@ -96,7 +103,7 @@ export const App: React.FC = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  // Fetch category-specific nearby places from Overpass API with AbortController
+  // Multi-source location discovery (Overpass + Wikipedia GeoSearch) with AbortController
   const fetchNearbyPlaces = useCallback(async () => {
     searchAbortRef.current?.abort();
     const controller = new AbortController();
@@ -106,22 +113,31 @@ export const App: React.FC = () => {
     setPlacesError(null);
 
     try {
-      const results = await searchNearbyPlacesOverpass(
-        searchCenter,
-        filters,
+      const result = await discoverNearbyLocations(
+        {
+          center: searchCenter,
+          filters,
+          bounds: activeViewportBounds,
+        },
         controller.signal
       );
+
       if (!controller.signal.aborted) {
-        setRawPlaces(results);
+        setRawPlaces(result.places);
+        setSourceCounts(result.sourceCounts);
+        if (result.warnings.length > 0 && result.places.length > 0) {
+          addToast('info', 'Partial Data Notice', result.warnings[0]);
+        }
       }
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') return;
       const msg =
         (err as Error)?.message ||
-        'Could not fetch places from Overpass API.';
+        'Could not fetch places from open mapping APIs.';
       setPlacesError(msg);
       setRawPlaces([]);
-      addToast('error', 'Overpass Search Failed', msg);
+      setSourceCounts({ overpass: 0, wikipedia: 0 });
+      addToast('error', 'Search Failed', msg);
     } finally {
       if (!controller.signal.aborted) {
         setIsLoadingPlaces(false);
@@ -130,8 +146,11 @@ export const App: React.FC = () => {
   }, [
     searchCenter.lat,
     searchCenter.lng,
+    activeViewportBounds,
     filters.category,
     filters.radius,
+    filters.keyword,
+    filters.includeWikipedia,
     filters.hinduTemplesOnly,
     addToast,
   ]);
@@ -143,7 +162,6 @@ export const App: React.FC = () => {
     };
   }, [fetchNearbyPlaces]);
 
-  // Compute distances relative to userLocation (when available) or searchCenter, then apply client filters & sort
   const places = useMemo(() => {
     const refPoint = userLocation || searchCenter;
     const withDistance = rawPlaces.map((p) => ({
@@ -156,10 +174,21 @@ export const App: React.FC = () => {
       ),
       isFavorite: favorites.some((f) => f.id === p.id),
     }));
-    return applyPlaceFiltersAndSort(withDistance, filters);
-  }, [rawPlaces, userLocation, searchCenter, filters, favorites]);
 
-  // Explicit Browser Geolocation handler (never runs automatically on load)
+    return applyDiscoveryFiltersAndSort(
+      withDistance,
+      filters,
+      activeViewportBounds ? undefined : filters.radius / 1000
+    );
+  }, [
+    rawPlaces,
+    userLocation,
+    searchCenter,
+    filters,
+    favorites,
+    activeViewportBounds,
+  ]);
+
   const handleUseCurrentLocation = useCallback(() => {
     const isLocalhost =
       window.location.hostname === 'localhost' ||
@@ -198,6 +227,7 @@ export const App: React.FC = () => {
           name: 'Current GPS Location',
         };
 
+        setActiveViewportBounds(null);
         setUserLocation(baseCoords);
         setSearchCenter(baseCoords);
         setSelectedPlace(null);
@@ -255,7 +285,15 @@ export const App: React.FC = () => {
   }, [addToast]);
 
   const handleLocationChange = (coords: LocationCoords) => {
+    setActiveViewportBounds(null);
     setSearchCenter({ ...coords, isUserGps: false });
+    setSelectedPlace(null);
+    setActiveRouteGeometry(null);
+  };
+
+  const handleSearchViewport = (bounds: MapBounds, center: LocationCoords) => {
+    setActiveViewportBounds(bounds);
+    setSearchCenter(center);
     setSelectedPlace(null);
     setActiveRouteGeometry(null);
   };
@@ -300,6 +338,7 @@ export const App: React.FC = () => {
 
   const handleRecenter = () => {
     setSelectedPlace(null);
+    setActiveViewportBounds(null);
     if (userLocation) {
       setSearchCenter(userLocation);
       addToast('info', 'Map Recentered', 'Centered on your current location.');
@@ -334,7 +373,12 @@ export const App: React.FC = () => {
               userLocation={userLocation}
               onLocationChange={handleLocationChange}
               filters={filters}
-              onFilterChange={setFilters}
+              onFilterChange={(next) => {
+                if (next.radius !== filters.radius) {
+                  setActiveViewportBounds(null);
+                }
+                setFilters(next);
+              }}
               onUseCurrentLocation={handleUseCurrentLocation}
               geoStatus={geoStatus}
               onSearchSubmit={(q) => storageService.addRecentSearch(q)}
@@ -354,7 +398,7 @@ export const App: React.FC = () => {
                     Interactive OpenStreetMap Explorer
                   </h2>
                   <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                    Click any marker to open its popup, highlight its card, or launch OSRM directions
+                    Clustered map markers synchronized with results below • Pan or zoom and click &ldquo;Search This Viewport&rdquo; anytime
                   </p>
                 </div>
               </div>
@@ -362,13 +406,14 @@ export const App: React.FC = () => {
               <MapSection
                 searchCenter={searchCenter}
                 userLocation={userLocation}
+                activeViewportBounds={activeViewportBounds}
                 places={places}
                 selectedPlace={selectedPlace}
                 onSelectPlace={setSelectedPlace}
                 onRequestDirections={(p) => setDirectionsModalPlace(p)}
                 onRequestDetails={(p) => setDetailsModalPlace(p)}
                 onRecenter={handleRecenter}
-                onSearchMapCenter={handleLocationChange}
+                onSearchViewport={handleSearchViewport}
                 onUseCurrentLocation={handleUseCurrentLocation}
                 isLocating={geoStatus.state === 'locating'}
                 filters={filters}
@@ -379,6 +424,7 @@ export const App: React.FC = () => {
 
             <PlacesListSection
               places={places}
+              sourceCounts={sourceCounts}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
               onRetrySearch={fetchNearbyPlaces}
@@ -396,10 +442,12 @@ export const App: React.FC = () => {
               onViewDetails={(p) => setDetailsModalPlace(p)}
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
-              onExpandRadius={(r) =>
-                setFilters((prev) => ({ ...prev, radius: r }))
-              }
+              onExpandRadius={(r) => {
+                setActiveViewportBounds(null);
+                setFilters((prev) => ({ ...prev, radius: r }));
+              }}
               distanceFromUser={Boolean(userLocation)}
+              isViewportSearch={Boolean(activeViewportBounds)}
             />
           </>
         )}
@@ -411,7 +459,12 @@ export const App: React.FC = () => {
               userLocation={userLocation}
               onLocationChange={handleLocationChange}
               filters={filters}
-              onFilterChange={setFilters}
+              onFilterChange={(next) => {
+                if (next.radius !== filters.radius) {
+                  setActiveViewportBounds(null);
+                }
+                setFilters(next);
+              }}
               onUseCurrentLocation={handleUseCurrentLocation}
               geoStatus={geoStatus}
               onSearchSubmit={(q) => storageService.addRecentSearch(q)}
@@ -426,6 +479,7 @@ export const App: React.FC = () => {
 
             <PlacesListSection
               places={places}
+              sourceCounts={sourceCounts}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
               onRetrySearch={fetchNearbyPlaces}
@@ -440,10 +494,12 @@ export const App: React.FC = () => {
               onViewDetails={(p) => setDetailsModalPlace(p)}
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
-              onExpandRadius={(r) =>
-                setFilters((prev) => ({ ...prev, radius: r }))
-              }
+              onExpandRadius={(r) => {
+                setActiveViewportBounds(null);
+                setFilters((prev) => ({ ...prev, radius: r }));
+              }}
               distanceFromUser={Boolean(userLocation)}
+              isViewportSearch={Boolean(activeViewportBounds)}
             />
           </div>
         )}
@@ -456,9 +512,11 @@ export const App: React.FC = () => {
                   Full Map Explorer
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  Showing {places.length} nearby places around{' '}
-                  {searchCenter.name ||
-                    `${searchCenter.lat.toFixed(4)}, ${searchCenter.lng.toFixed(4)}`}
+                  Showing {places.length} places around{' '}
+                  {activeViewportBounds
+                    ? 'active map viewport'
+                    : searchCenter.name ||
+                      `${searchCenter.lat.toFixed(4)}, ${searchCenter.lng.toFixed(4)}`}
                 </p>
               </div>
 
@@ -485,13 +543,14 @@ export const App: React.FC = () => {
             <MapSection
               searchCenter={searchCenter}
               userLocation={userLocation}
+              activeViewportBounds={activeViewportBounds}
               places={places}
               selectedPlace={selectedPlace}
               onSelectPlace={setSelectedPlace}
               onRequestDirections={(p) => setDirectionsModalPlace(p)}
               onRequestDetails={(p) => setDetailsModalPlace(p)}
               onRecenter={handleRecenter}
-              onSearchMapCenter={handleLocationChange}
+              onSearchViewport={handleSearchViewport}
               onUseCurrentLocation={handleUseCurrentLocation}
               isLocating={geoStatus.state === 'locating'}
               filters={filters}
@@ -501,6 +560,7 @@ export const App: React.FC = () => {
 
             <PlacesListSection
               places={places}
+              sourceCounts={sourceCounts}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
               onRetrySearch={fetchNearbyPlaces}
@@ -515,10 +575,12 @@ export const App: React.FC = () => {
               onViewDetails={(p) => setDetailsModalPlace(p)}
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
-              onExpandRadius={(r) =>
-                setFilters((prev) => ({ ...prev, radius: r }))
-              }
+              onExpandRadius={(r) => {
+                setActiveViewportBounds(null);
+                setFilters((prev) => ({ ...prev, radius: r }));
+              }}
               distanceFromUser={Boolean(userLocation)}
+              isViewportSearch={Boolean(activeViewportBounds)}
             />
           </div>
         )}
@@ -529,6 +591,7 @@ export const App: React.FC = () => {
             onRemoveFavorite={handleRemoveFavorite}
             onClearAll={handleClearAllFavorites}
             onViewOnMap={(p) => {
+              setActiveViewportBounds(null);
               setSearchCenter(p.location);
               setSelectedPlace(p);
               setFilters((prev) => ({ ...prev, category: p.category }));

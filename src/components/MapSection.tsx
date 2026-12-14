@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import 'leaflet.markercluster';
 import {
   AlertTriangle,
   Compass,
@@ -12,20 +13,21 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { LocationCoords, Place, SearchFilters } from '../types';
+import { LocationCoords, MapBounds, Place, SearchFilters } from '../types';
 import { CATEGORY_CONFIG } from '../utils/categoryConfig';
 import { formatDistance } from '../utils/geoUtils';
 
 interface MapSectionProps {
   searchCenter: LocationCoords;
   userLocation: LocationCoords | null;
+  activeViewportBounds: MapBounds | null;
   places: Place[];
   selectedPlace: Place | null;
   onSelectPlace: (place: Place | null) => void;
   onRequestDirections: (place: Place) => void;
   onRequestDetails: (place: Place) => void;
   onRecenter: () => void;
-  onSearchMapCenter: (coords: LocationCoords) => void;
+  onSearchViewport: (bounds: MapBounds, center: LocationCoords) => void;
   onUseCurrentLocation: () => void;
   isLocating: boolean;
   filters: SearchFilters;
@@ -56,13 +58,14 @@ function escapeHtml(str: string): string {
 export const MapSection: React.FC<MapSectionProps> = ({
   searchCenter,
   userLocation,
+  activeViewportBounds,
   places,
   selectedPlace,
   onSelectPlace,
   onRequestDirections,
   onRequestDetails,
   onRecenter,
-  onSearchMapCenter,
+  onSearchViewport,
   onUseCurrentLocation,
   isLocating,
   filters,
@@ -73,6 +76,7 @@ export const MapSection: React.FC<MapSectionProps> = ({
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const overlayGroupRef = useRef<L.LayerGroup | null>(null);
+  const clusterGroupRef = useRef<L.MarkerClusterGroup | null>(null);
   const routeGroupRef = useRef<L.LayerGroup | null>(null);
   const markersByIdRef = useRef<Map<string, L.Marker>>(new Map());
   const onSelectPlaceRef = useRef(onSelectPlace);
@@ -80,12 +84,9 @@ export const MapSection: React.FC<MapSectionProps> = ({
 
   const [isTilesLoading, setIsTilesLoading] = useState(true);
   const [tileErrorCount, setTileErrorCount] = useState(0);
-  const [pendingMapCenter, setPendingMapCenter] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
+  const [hasMovedViewport, setHasMovedViewport] = useState(false);
 
-  // Initialize Leaflet map once with StrictMode-safe cleanup & ResizeObserver
+  // Initialize Leaflet + MarkerClusterGroup once with StrictMode-safe cleanup
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
@@ -116,19 +117,25 @@ export const MapSection: React.FC<MapSectionProps> = ({
     tileLayer.addTo(map);
 
     const overlayGroup = L.layerGroup().addTo(map);
+    const clusterGroup = L.markerClusterGroup({
+      chunkedLoading: true,
+      maxClusterRadius: 48,
+      spiderfyOnMaxZoom: true,
+      showCoverageOnHover: false,
+      disableClusteringAtZoom: 17,
+    }).addTo(map);
     const routeGroup = L.layerGroup().addTo(map);
 
-    map.on('moveend', () => {
-      const c = map.getCenter();
-      setPendingMapCenter({ lat: c.lat, lng: c.lng });
+    map.on('dragend zoomend', () => {
+      setHasMovedViewport(true);
     });
 
     mapRef.current = map;
     tileLayerRef.current = tileLayer;
     overlayGroupRef.current = overlayGroup;
+    clusterGroupRef.current = clusterGroup;
     routeGroupRef.current = routeGroup;
 
-    // Keep map properly sized when surrounding layout changes
     const resizeObserver = new ResizeObserver(() => {
       map.invalidateSize({ animate: false });
     });
@@ -137,48 +144,67 @@ export const MapSection: React.FC<MapSectionProps> = ({
     return () => {
       resizeObserver.disconnect();
       map.off();
+      clusterGroup.clearLayers();
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
       overlayGroupRef.current = null;
+      clusterGroupRef.current = null;
       routeGroupRef.current = null;
       markersByIdRef.current.clear();
     };
   }, []);
 
-  // Center map when searchCenter or radius changes
+  // Recenter when searchCenter or radius changes (skip auto-zoom if searching current viewport bounds)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    map.setView(
-      [searchCenter.lat, searchCenter.lng],
-      getZoomForRadius(filters.radius),
-      { animate: true }
-    );
-    setPendingMapCenter(null);
-  }, [searchCenter.lat, searchCenter.lng, filters.radius]);
+    if (!activeViewportBounds) {
+      map.setView(
+        [searchCenter.lat, searchCenter.lng],
+        getZoomForRadius(filters.radius),
+        { animate: true }
+      );
+    }
+    setHasMovedViewport(false);
+  }, [searchCenter.lat, searchCenter.lng, filters.radius, activeViewportBounds]);
 
-  // Render search radius circle, user GPS marker + accuracy circle, and place markers
+  // Render overlays (radius/viewport + user GPS marker) and clustered place markers
   useEffect(() => {
     const map = mapRef.current;
     const overlayGroup = overlayGroupRef.current;
-    if (!map || !overlayGroup) return;
+    const clusterGroup = clusterGroupRef.current;
+    if (!map || !overlayGroup || !clusterGroup) return;
 
     overlayGroup.clearLayers();
+    clusterGroup.clearLayers();
     markersByIdRef.current.clear();
 
-    // Search radius circle around searchCenter
-    L.circle([searchCenter.lat, searchCenter.lng], {
-      radius: filters.radius,
-      color: '#6366f1',
-      weight: 1.5,
-      opacity: 0.65,
-      fillColor: '#818cf8',
-      fillOpacity: 0.08,
-    }).addTo(overlayGroup);
+    if (activeViewportBounds) {
+      L.rectangle(
+        [
+          [activeViewportBounds.south, activeViewportBounds.west],
+          [activeViewportBounds.north, activeViewportBounds.east],
+        ],
+        {
+          color: '#4f46e5',
+          weight: 1.5,
+          dashArray: '5 5',
+          fillOpacity: 0.03,
+        }
+      ).addTo(overlayGroup);
+    } else {
+      L.circle([searchCenter.lat, searchCenter.lng], {
+        radius: filters.radius,
+        color: '#6366f1',
+        weight: 1.5,
+        opacity: 0.65,
+        fillColor: '#818cf8',
+        fillOpacity: 0.08,
+      }).addTo(overlayGroup);
+    }
 
-    // Search center marker (if distinct from userLocation or no userLocation yet)
     if (
       !userLocation ||
       Math.abs(userLocation.lat - searchCenter.lat) > 0.0002 ||
@@ -201,7 +227,6 @@ export const MapSection: React.FC<MapSectionProps> = ({
         .addTo(overlayGroup);
     }
 
-    // Native Browser Geolocation marker + accuracy circle
     if (userLocation) {
       if (
         typeof userLocation.accuracy === 'number' &&
@@ -241,7 +266,8 @@ export const MapSection: React.FC<MapSectionProps> = ({
         .addTo(overlayGroup);
     }
 
-    // Place markers for Overpass results
+    const markersToAdd: L.Marker[] = [];
+
     places.forEach((place) => {
       const meta = CATEGORY_CONFIG[place.category];
       const isSelected = selectedPlace?.id === place.id;
@@ -278,8 +304,11 @@ export const MapSection: React.FC<MapSectionProps> = ({
         zIndexOffset: isSelected ? 950 : 200,
       });
 
+      const sourceBadge =
+        place.source === 'wikipedia' ? 'Wikipedia Landmark' : 'OpenStreetMap';
+
       const popupLines = [
-        `<div style="min-width:180px;max-width:240px;font-size:12px;line-height:1.45;">`,
+        `<div style="min-width:185px;max-width:250px;font-size:12px;line-height:1.45;">`,
         `<div style="font-weight:800;color:#0f172a;font-size:13px;">${escapeHtml(place.name)}</div>`,
         `<div style="color:#4f46e5;font-weight:600;font-size:11px;margin-top:2px;">${escapeHtml(
           place.subCategory || meta.label
@@ -301,10 +330,10 @@ export const MapSection: React.FC<MapSectionProps> = ({
       }
 
       popupLines.push(
-        `<div style="margin-top:6px;display:flex;gap:8px;align-items:center;">
+        `<div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <a href="${escapeHtml(
-            place.osmUrl
-          )}" target="_blank" rel="noopener noreferrer" style="color:#4f46e5;font-weight:700;text-decoration:none;font-size:11px;">View on OpenStreetMap ↗</a>
+            place.sourceUrl
+          )}" target="_blank" rel="noopener noreferrer" style="color:#4f46e5;font-weight:700;text-decoration:none;font-size:11px;">View on ${sourceBadge} ↗</a>
         </div>`,
         `</div>`
       );
@@ -315,22 +344,35 @@ export const MapSection: React.FC<MapSectionProps> = ({
         onSelectPlaceRef.current(place);
       });
 
-      marker.addTo(overlayGroup);
+      markersToAdd.push(marker);
       markersByIdRef.current.set(place.id, marker);
     });
-  }, [places, searchCenter, userLocation, filters.radius, selectedPlace?.id]);
 
-  // Center map & open marker popup when a place card or marker is selected
+    clusterGroup.addLayers(markersToAdd);
+  }, [
+    places,
+    searchCenter,
+    userLocation,
+    activeViewportBounds,
+    filters.radius,
+    selectedPlace?.id,
+  ]);
+
+  // Synchronize list selection with clustered map marker & popup
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !selectedPlace) return;
+    const clusterGroup = clusterGroupRef.current;
+    if (!map || !clusterGroup || !selectedPlace) return;
 
-    map.panTo([selectedPlace.location.lat, selectedPlace.location.lng], {
-      animate: true,
-    });
     const marker = markersByIdRef.current.get(selectedPlace.id);
     if (marker) {
-      marker.openPopup();
+      clusterGroup.zoomToShowLayer(marker, () => {
+        marker.openPopup();
+      });
+    } else {
+      map.panTo([selectedPlace.location.lat, selectedPlace.location.lng], {
+        animate: true,
+      });
     }
   }, [selectedPlace]);
 
@@ -352,10 +394,28 @@ export const MapSection: React.FC<MapSectionProps> = ({
     map.fitBounds(polyline.getBounds(), { padding: [50, 50] });
   }, [activeRouteGeometry]);
 
-  const showSearchThisArea =
-    pendingMapCenter !== null &&
-    (Math.abs(pendingMapCenter.lat - searchCenter.lat) > 0.008 ||
-      Math.abs(pendingMapCenter.lng - searchCenter.lng) > 0.008);
+  const handleSearchCurrentViewport = () => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const b = map.getBounds();
+    const c = map.getCenter();
+    setHasMovedViewport(false);
+    onSearchViewport(
+      {
+        south: b.getSouth(),
+        west: b.getWest(),
+        north: b.getNorth(),
+        east: b.getEast(),
+      },
+      {
+        lat: c.lat,
+        lng: c.lng,
+        name: 'Map Viewport',
+        isUserGps: false,
+      }
+    );
+  };
 
   const handleRetryTiles = () => {
     setTileErrorCount(0);
@@ -370,10 +430,8 @@ export const MapSection: React.FC<MapSectionProps> = ({
       id="map-view-section"
       className="relative w-full h-[460px] sm:h-[550px] lg:h-[600px] rounded-2xl overflow-hidden shadow-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900"
     >
-      {/* Leaflet Interactive Map */}
       <div ref={containerRef} className="w-full h-full z-0" />
 
-      {/* Map Tiles Loading Indicator */}
       {isTilesLoading && (
         <div className="absolute inset-x-0 bottom-4 flex justify-center pointer-events-none z-20">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full glass-panel shadow-md border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -383,7 +441,6 @@ export const MapSection: React.FC<MapSectionProps> = ({
         </div>
       )}
 
-      {/* Map Tile Error Banner */}
       {tileErrorCount >= 3 && (
         <div className="absolute top-16 left-4 right-4 sm:left-auto sm:right-4 sm:max-w-sm z-30 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/95 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100 shadow-lg flex items-start gap-2.5 text-xs">
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -411,29 +468,25 @@ export const MapSection: React.FC<MapSectionProps> = ({
             {places.length} {activeCategoryMeta.shortLabel}
           </span>
           <span className="text-slate-300 dark:text-slate-700">|</span>
-          <span className="text-slate-500 dark:text-slate-400 max-w-[140px] truncate">
-            {searchCenter.name || `${searchCenter.lat.toFixed(3)}, ${searchCenter.lng.toFixed(3)}`}
+          <span className="text-slate-500 dark:text-slate-400 max-w-[130px] truncate">
+            {activeViewportBounds
+              ? 'Current Viewport'
+              : searchCenter.name ||
+                `${searchCenter.lat.toFixed(3)}, ${searchCenter.lng.toFixed(3)}`}
           </span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-            OSM + Overpass
+          <span className="hidden sm:inline px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+            Clustered OSM
           </span>
         </div>
 
         <div className="pointer-events-auto flex items-center gap-2">
-          {showSearchThisArea && pendingMapCenter && (
+          {hasMovedViewport && (
             <button
-              onClick={() => {
-                onSearchMapCenter({
-                  lat: pendingMapCenter.lat,
-                  lng: pendingMapCenter.lng,
-                  name: 'Selected Map Area',
-                });
-                setPendingMapCenter(null);
-              }}
+              onClick={handleSearchCurrentViewport}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-md text-xs font-bold transition-all"
             >
               <Search className="w-3.5 h-3.5" />
-              <span>Search This Area</span>
+              <span>Search This Viewport</span>
             </button>
           )}
 
@@ -466,7 +519,7 @@ export const MapSection: React.FC<MapSectionProps> = ({
           <button
             onClick={onRecenter}
             className="p-2.5 rounded-xl glass-panel shadow-md border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:text-indigo-600 hover:bg-white dark:hover:bg-slate-800 transition-all"
-            title="Recenter Map on Search Center"
+            title="Recenter Map"
             aria-label="Recenter map"
           >
             <MapPin className="w-4 h-4" />
@@ -474,7 +527,7 @@ export const MapSection: React.FC<MapSectionProps> = ({
         </div>
       </div>
 
-      {/* Bottom Floating Info Card for Selected Place */}
+      {/* Bottom Selected Place Floating Card */}
       {selectedPlace && (
         <div className="absolute bottom-4 left-4 right-4 sm:left-6 sm:max-w-md z-30 pointer-events-auto animate-fade-in">
           <div className="glass-panel p-4 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 backdrop-blur-md">
@@ -527,11 +580,11 @@ export const MapSection: React.FC<MapSectionProps> = ({
               </button>
 
               <a
-                href={selectedPlace.osmUrl}
+                href={selectedPlace.sourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors"
-                title="View on OpenStreetMap"
+                title="View source entry"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>

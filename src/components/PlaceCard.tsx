@@ -37,7 +37,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
   distanceFromUser,
 }) => {
   const [copied, setCopied] = useState(false);
-  const meta = CATEGORY_CONFIG[place.category];
+  const meta = CATEGORY_CONFIG[place.category] || CATEGORY_CONFIG.attraction;
 
   const handleCopyLocation = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -58,9 +58,8 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           : 'border-slate-200/80 dark:border-slate-800'
       }`}
     >
-      {/* Clean Header Strip (no fabricated stock photos or ratings) */}
       <div className="px-5 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-800/40">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold truncate ${meta.badgeClass}`}
           >
@@ -92,10 +91,8 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
         </button>
       </div>
 
-      {/* Body */}
       <div className="p-5 flex-1 flex flex-col justify-between">
         <div>
-          {/* Distance & OSM Object Reference */}
           <div className="flex items-center justify-between text-xs mb-2 gap-2">
             <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold">
               <Navigation className="w-3 h-3" />
@@ -105,8 +102,16 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               </span>
             </div>
 
-            <span className="text-[11px] font-mono text-slate-400">
-              {place.osmType}/{place.osmId}
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
+                place.source === 'wikipedia'
+                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                  : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 font-mono'
+              }`}
+            >
+              {place.source === 'wikipedia'
+                ? 'Wikipedia'
+                : `${place.osmType}/${place.osmId}`}
             </span>
           </div>
 
@@ -133,7 +138,6 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             </p>
           )}
 
-          {/* Address or Coordinates */}
           <div className="mt-2.5 flex items-start gap-1.5 text-xs text-slate-600 dark:text-slate-400">
             <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
             <span className="line-clamp-2 leading-relaxed flex-1">
@@ -167,7 +171,6 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             </div>
           )}
 
-          {/* OSM Tags / Amenities */}
           {place.amenities.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1">
               {place.amenities.slice(0, 3).map((amenity, idx) => (
@@ -187,7 +190,6 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           )}
         </div>
 
-        {/* Footer Actions */}
         <div className="mt-5 pt-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
           <button
             onClick={(e) => {
@@ -212,12 +214,16 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
           </button>
 
           <a
-            href={place.osmUrl}
+            href={place.sourceUrl}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
             className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 hover:text-indigo-600 transition-colors"
-            title="View on OpenStreetMap"
+            title={
+              place.source === 'wikipedia'
+                ? 'Open Wikipedia Article'
+                : 'View on OpenStreetMap'
+            }
           >
             <ExternalLink className="w-4 h-4" />
           </a>
