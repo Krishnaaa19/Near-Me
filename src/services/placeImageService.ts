@@ -23,7 +23,7 @@ export interface PlacePhotoResult {
   isRealPhoto: boolean;
 }
 
-const PHOTO_CACHE_STORAGE_KEY = 'nearme_place_photos_v1';
+const PHOTO_CACHE_STORAGE_KEY = 'nearme_place_photos_v2';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PERSISTED_ENTRIES = 250;
 const MAX_CONCURRENT_REQUESTS = 4;
@@ -101,7 +101,7 @@ const STOP_WORDS = new Set([
 ]);
 
 const NON_PHOTO_FILENAME_RE =
-  /\.(svg|pdf|tiff?|ogv|webm|mp3|ogg|wav)$|locator|constituency|diagram|floorplan|blueprint|coat[_\s]of[_\s]arms|emblem|flag[_\s]of|map[_\s]of|\blogo\b|\bicon\b/i;
+  /\.(svg|pdf|tiff?|ogv|webm|mp3|ogg|wav)$|locator|constituency|diagram|floorplan|blueprint|coat[_\s]of[_\s]arms|emblem|flag[_\s]of|map[_\s]of|(?:^|[_\s.-])(?:map|plan|chart|route|transit|network|seal|signature|logo|icon)(?=[_\s.-]|$)/i;
 
 const ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -555,9 +555,9 @@ async function resolvePlacePhotoInternal(
         searchCommonsByNameAndCoords(input, tokens, signal),
       ]);
 
-      // Prefer Commons exact photo if matched, or Wikipedia article image
-      if (commonsMatch) return commonsMatch;
+      // Prefer curated Wikipedia lead image when available, then exact Commons photo
       if (wikiMatch) return wikiMatch;
+      if (commonsMatch) return commonsMatch;
     }
   }
 
