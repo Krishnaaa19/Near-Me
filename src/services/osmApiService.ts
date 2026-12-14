@@ -80,7 +80,7 @@ const placesCache = new Map<string, { timestamp: number; places: Place[] }>();
 const nominatimSearchCache = new Map<string, AddressSuggestion[]>();
 const reverseGeocodeCache = new Map<string, string | null>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const OVERPASS_TIMEOUT_MS = 22000;
+const OVERPASS_TIMEOUT_MS = 30000;
 const TRANSIENT_RETRY_DELAY_MS = 1200;
 
 interface OverpassElement {
@@ -95,6 +95,7 @@ interface OverpassElement {
 interface OverpassJsonPayload {
   elements?: OverpassElement[];
   remark?: string;
+  error?: string;
 }
 
 function logDevDiagnostic(context: string, detail: unknown): void {
@@ -217,8 +218,7 @@ export function buildOverpassQuery(options: {
     case 'park':
       statements.push(
         `  nwr["leisure"="park"]${areaFilter};`,
-        `  nwr["leisure"="garden"]${areaFilter};`,
-        `  nwr["leisure"="nature_reserve"]${areaFilter};`
+        `  nwr["leisure"="garden"]${areaFilter};`
       );
       break;
 
@@ -249,6 +249,22 @@ function extractNonJsonDiagnostic(rawText: string): {
   const trimmed = rawText.trim();
   const lower = trimmed.toLowerCase();
 
+  // Handle XHTML responses like `<?xml ...?><!DOCTYPE html ...><title>OSM3S Response</title>...`
+  if (lower.includes('<!doctype') || lower.includes('<html') || lower.includes('<body')) {
+    const osmErrorParagraph = trimmed.match(/<strong[^>]*>\s*Error\s*<\/strong>\s*:?([\s\S]*?)<\/p>/i);
+    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const h1Match = trimmed.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+    const extracted = (osmErrorParagraph?.[1] || h1Match?.[1] || titleMatch?.[1] || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 200);
+    return {
+      kind: 'html',
+      diagnostic: extracted || 'HTML error page returned instead of JSON.',
+    };
+  }
+
   if (lower.startsWith('<?xml') || lower.includes('<osm') || lower.includes('<remark')) {
     const remarkMatch = trimmed.match(/<remark[^>]*>([\s\S]*?)<\/remark>/i);
     const errorMatch = trimmed.match(/<error[^>]*>([\s\S]*?)<\/error>/i);
@@ -256,30 +272,16 @@ function extractNonJsonDiagnostic(rawText: string): {
       .replace(/<[^>]+>/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 180);
+      .slice(0, 200);
     return {
       kind: 'xml',
       diagnostic: extracted || 'XML payload returned instead of JSON.',
     };
   }
 
-  if (lower.startsWith('<!doctype') || lower.startsWith('<html') || lower.includes('<body')) {
-    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const h1Match = trimmed.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-    const extracted = (titleMatch?.[1] || h1Match?.[1] || '')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 180);
-    return {
-      kind: 'html',
-      diagnostic: extracted || 'HTML error page returned instead of JSON.',
-    };
-  }
-
   return {
     kind: 'text',
-    diagnostic: trimmed.replace(/\s+/g, ' ').slice(0, 180),
+    diagnostic: trimmed.replace(/\s+/g, ' ').slice(0, 200),
   };
 }
 
@@ -299,8 +301,7 @@ function classifyNonJsonPayload(
       status,
       retryable: false,
       canSwitchEndpoint: false,
-      message:
-        'Too many searches have been made recently. Please wait a moment before trying again.',
+      message: 'Too many searches. Please wait a moment and try again.',
     });
   }
 
@@ -310,8 +311,7 @@ function classifyNonJsonPayload(
       status,
       retryable: true,
       canSwitchEndpoint: true,
-      message:
-        'The location service is taking too long to respond. Please try again.',
+      message: 'The search took too long. Please try again.',
     });
   }
 
@@ -321,8 +321,7 @@ function classifyNonJsonPayload(
       status,
       retryable: false,
       canSwitchEndpoint: false,
-      message:
-        'The location search could not be completed. Please try a different category or location.',
+      message: 'Unable to search this category. Please try again.',
     });
   }
 
@@ -332,7 +331,7 @@ function classifyNonJsonPayload(
     retryable: true,
     canSwitchEndpoint: true,
     message:
-      'The nearby-place service is temporarily unavailable. Please try again shortly.',
+      'The nearby-place service is temporarily unavailable. Please try again.',
   });
 }
 
@@ -350,8 +349,7 @@ function classifyHttpStatus(
       status,
       retryable: false,
       canSwitchEndpoint: false,
-      message:
-        'The location search could not be completed. Please try a different category or location.',
+      message: 'Unable to search this category. Please try again.',
     });
   }
 
@@ -372,8 +370,7 @@ function classifyHttpStatus(
       status,
       retryable: false,
       canSwitchEndpoint: false,
-      message:
-        'Too many searches have been made recently. Please wait a moment before trying again.',
+      message: 'Too many searches. Please wait a moment and try again.',
     });
   }
 
@@ -383,8 +380,7 @@ function classifyHttpStatus(
       status,
       retryable: true,
       canSwitchEndpoint: true,
-      message:
-        'The location service is taking too long to respond. Please try again.',
+      message: 'The search took too long. Please try again.',
     });
   }
 
@@ -395,7 +391,7 @@ function classifyHttpStatus(
       retryable: true,
       canSwitchEndpoint: true,
       message:
-        'The nearby-place service is temporarily unavailable. Please try again shortly.',
+        'The nearby-place service is temporarily unavailable. Please try again.',
     });
   }
 
@@ -405,7 +401,7 @@ function classifyHttpStatus(
     retryable: false,
     canSwitchEndpoint: false,
     message:
-      'The nearby-place service returned an unexpected error. Please try again.',
+      'The nearby-place service is temporarily unavailable. Please try again.',
   });
 }
 
@@ -550,11 +546,7 @@ function isStrictlyValidForCategory(
     }
 
     case 'park':
-      return (
-        tags.leisure === 'park' ||
-        tags.leisure === 'garden' ||
-        tags.leisure === 'nature_reserve'
-      );
+      return tags.leisure === 'park' || tags.leisure === 'garden';
 
     case 'shopping_mall':
       if (tags.shop && tags.shop !== 'mall') {
@@ -778,6 +770,27 @@ async function fetchSingleOverpassEndpoint(
       'Overpass API'
     );
 
+    if (typeof payload.error === 'string' && payload.error.trim().length > 0) {
+      logDevDiagnostic('Overpass JSON error', payload.error);
+      const lowerErr = payload.error.toLowerCase();
+      if (/banned|forbidden|denied/i.test(lowerErr)) {
+        throw new ApiRequestError({
+          code: 'ACCESS_DENIED',
+          retryable: true,
+          canSwitchEndpoint: true,
+          message:
+            'The nearby-place service is temporarily unavailable. Please try again.',
+        });
+      }
+      throw new ApiRequestError({
+        code: 'SERVER_UNAVAILABLE',
+        retryable: true,
+        canSwitchEndpoint: true,
+        message:
+          'The nearby-place service is temporarily unavailable. Please try again.',
+      });
+    }
+
     if (
       typeof payload.remark === 'string' &&
       payload.remark.trim().length > 0 &&
@@ -790,8 +803,7 @@ async function fetchSingleOverpassEndpoint(
           code: 'TIMEOUT',
           retryable: true,
           canSwitchEndpoint: true,
-          message:
-            'The location service is taking too long to respond. Please try again.',
+          message: 'The search took too long. Please try again.',
         });
       }
       if (/rate|too many|quota/.test(lowerRemark)) {
@@ -799,8 +811,7 @@ async function fetchSingleOverpassEndpoint(
           code: 'RATE_LIMITED',
           retryable: false,
           canSwitchEndpoint: false,
-          message:
-            'Too many searches have been made recently. Please wait a moment before trying again.',
+          message: 'Too many searches. Please wait a moment and try again.',
         });
       }
       throw new ApiRequestError({
@@ -808,7 +819,7 @@ async function fetchSingleOverpassEndpoint(
         retryable: true,
         canSwitchEndpoint: true,
         message:
-          'The nearby-place service is temporarily unavailable. Please try again shortly.',
+          'The nearby-place service is temporarily unavailable. Please try again.',
       });
     }
 
@@ -824,8 +835,7 @@ async function fetchSingleOverpassEndpoint(
         code: 'TIMEOUT',
         retryable: true,
         canSwitchEndpoint: true,
-        message:
-          'The location service is taking too long to respond. Please try again.',
+        message: 'The search took too long. Please try again.',
       });
     }
 

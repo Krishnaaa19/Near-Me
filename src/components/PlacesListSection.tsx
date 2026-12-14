@@ -204,11 +204,13 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onRetrySearch}
-            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+            disabled={isLoading}
+            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Retry Search</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
           </button>
         </div>
       )}

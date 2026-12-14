@@ -76,6 +76,8 @@ export const App: React.FC = () => {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const searchAbortRef = useRef<AbortController | null>(null);
+  const isFetchingRef = useRef<boolean>(false);
+  const lastRetryAtRef = useRef<number>(0);
 
   const addToast = useCallback(
     (type: 'success' | 'error' | 'info', title: string, message?: string) => {
@@ -98,10 +100,25 @@ export const App: React.FC = () => {
   };
 
   // Category-specific Overpass query with AbortController cancellation
-  const fetchNearbyPlaces = useCallback(async () => {
+  const fetchNearbyPlaces = useCallback(async (isManualRetry = false) => {
+    if (isManualRetry) {
+      if (isFetchingRef.current) return;
+      const now = Date.now();
+      if (now - lastRetryAtRef.current < 1500) {
+        addToast(
+          'info',
+          'Please wait',
+          'Waiting briefly before retrying to respect Overpass rate limits.'
+        );
+        return;
+      }
+      lastRetryAtRef.current = now;
+    }
+
     searchAbortRef.current?.abort();
     const controller = new AbortController();
     searchAbortRef.current = controller;
+    isFetchingRef.current = true;
 
     setIsLoadingPlaces(true);
     setPlacesError(null);
@@ -123,13 +140,16 @@ export const App: React.FC = () => {
       if ((err as Error)?.name === 'AbortError') return;
       const msg =
         (err as Error)?.message ||
-        'Could not fetch places from Overpass API.';
+        'The nearby-place service is temporarily unavailable. Please try again.';
       setPlacesError(msg);
       setRawPlaces([]);
-      addToast('error', 'Overpass Search Failed', msg);
+      addToast('error', 'Overpass API Request Failed', msg);
     } finally {
-      if (!controller.signal.aborted) {
-        setIsLoadingPlaces(false);
+      if (searchAbortRef.current === controller) {
+        isFetchingRef.current = false;
+        if (!controller.signal.aborted) {
+          setIsLoadingPlaces(false);
+        }
       }
     }
   }, [
@@ -416,7 +436,7 @@ export const App: React.FC = () => {
               places={places}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
-              onRetrySearch={fetchNearbyPlaces}
+              onRetrySearch={() => fetchNearbyPlaces(true)}
               filters={filters}
               onFilterChange={setFilters}
               selectedPlace={selectedPlace}
@@ -470,7 +490,7 @@ export const App: React.FC = () => {
               places={places}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
-              onRetrySearch={fetchNearbyPlaces}
+              onRetrySearch={() => fetchNearbyPlaces(true)}
               filters={filters}
               onFilterChange={setFilters}
               selectedPlace={selectedPlace}
@@ -550,7 +570,7 @@ export const App: React.FC = () => {
               places={places}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
-              onRetrySearch={fetchNearbyPlaces}
+              onRetrySearch={() => fetchNearbyPlaces(true)}
               filters={filters}
               onFilterChange={setFilters}
               selectedPlace={selectedPlace}

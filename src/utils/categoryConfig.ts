@@ -69,7 +69,7 @@ export const CATEGORY_CONFIG: Record<PlaceCategory, CategoryMeta> = {
     id: 'park',
     label: 'Parks',
     shortLabel: 'Parks',
-    subtitle: 'Public parks, gardens & nature reserves',
+    subtitle: 'Public parks & gardens',
     emoji: '🌳',
     markerColor: '#15803d',
     badgeClass:
