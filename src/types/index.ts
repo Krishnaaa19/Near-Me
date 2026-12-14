@@ -1,21 +1,21 @@
 export type PlaceCategory =
-  | 'all'
-  | 'restaurant'
   | 'cafe'
+  | 'restaurant'
   | 'hotel'
   | 'temple'
-  | 'hospital'
-  | 'pharmacy'
-  | 'atm_bank'
-  | 'shopping'
   | 'park'
-  | 'transport'
-  | 'civic'
-  | 'attraction';
+  | 'shopping_mall';
+
+export const ALLOWED_CATEGORIES: readonly PlaceCategory[] = [
+  'cafe',
+  'restaurant',
+  'hotel',
+  'temple',
+  'park',
+  'shopping_mall',
+] as const;
 
 export type OsmElementType = 'node' | 'way' | 'relation';
-
-export type DataSourceId = 'overpass' | 'wikipedia' | 'nominatim';
 
 export interface MapBounds {
   south: number;
@@ -35,19 +35,13 @@ export interface LocationCoords {
 
 export interface Place {
   id: string;
-  source: DataSourceId;
-  osmType?: OsmElementType;
-  osmId?: number;
-  sourceUrl: string; // OpenStreetMap object URL or Wikipedia article URL
-  osmUrl?: string;
-  wikipediaTag?: string; // e.g. "en:Charminar"
-  wikipediaUrl?: string;
-  summary?: string;
-  thumbnailUrl?: string;
+  osmType: OsmElementType;
+  osmId: number;
+  osmUrl: string;
   name: string;
   hasOfficialName: boolean;
   category: PlaceCategory;
-  subCategory?: string;
+  subCategory?: string; // e.g. Cafe, Restaurant, Fast Food, Hotel, Guest House, Hindu Temple, Park, Shopping Mall
   religion?: string;
   address?: string;
   location: LocationCoords;
@@ -67,13 +61,11 @@ export interface Place {
 export interface SearchFilters {
   category: PlaceCategory;
   radius: number; // in meters: 1000, 3000, 5000, 10000
-  keyword: string; // optional POI keyword filter/query
-  includeWikipedia: boolean;
+  keyword: string;
   vegOnly: boolean;
   wheelchairOnly: boolean;
   open24x7Only: boolean;
   hasContactOnly: boolean;
-  hinduTemplesOnly: boolean;
   sortBy: 'nearest' | 'name' | 'completeness';
 }
 
@@ -109,13 +101,4 @@ export interface AddressSuggestion {
 export interface GeolocationStatus {
   state: 'idle' | 'locating' | 'granted' | 'error';
   errorMessage?: string;
-}
-
-export interface DiscoveryResult {
-  places: Place[];
-  sourceCounts: {
-    overpass: number;
-    wikipedia: number;
-  };
-  warnings: string[];
 }

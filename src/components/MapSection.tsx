@@ -304,9 +304,6 @@ export const MapSection: React.FC<MapSectionProps> = ({
         zIndexOffset: isSelected ? 950 : 200,
       });
 
-      const sourceBadge =
-        place.source === 'wikipedia' ? 'Wikipedia Landmark' : 'OpenStreetMap';
-
       const popupLines = [
         `<div style="min-width:185px;max-width:250px;font-size:12px;line-height:1.45;">`,
         `<div style="font-weight:800;color:#0f172a;font-size:13px;">${escapeHtml(place.name)}</div>`,
@@ -332,8 +329,8 @@ export const MapSection: React.FC<MapSectionProps> = ({
       popupLines.push(
         `<div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <a href="${escapeHtml(
-            place.sourceUrl
-          )}" target="_blank" rel="noopener noreferrer" style="color:#4f46e5;font-weight:700;text-decoration:none;font-size:11px;">View on ${sourceBadge} ↗</a>
+            place.osmUrl
+          )}" target="_blank" rel="noopener noreferrer" style="color:#4f46e5;font-weight:700;text-decoration:none;font-size:11px;">View on OpenStreetMap ↗</a>
         </div>`,
         `</div>`
       );
@@ -580,11 +577,11 @@ export const MapSection: React.FC<MapSectionProps> = ({
               </button>
 
               <a
-                href={selectedPlace.sourceUrl}
+                href={selectedPlace.osmUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors"
-                title="View source entry"
+                title="View on OpenStreetMap"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>

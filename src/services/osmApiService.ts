@@ -85,17 +85,8 @@ export function validateBounds(bounds: MapBounds): MapBounds {
   return { south, west, north, east };
 }
 
-function sanitizeOverpassRegex(input: string): string {
-  return input
-    .trim()
-    .replace(/[\\^$.*+?()[\]{}|"']/g, ' ')
-    .replace(/\s+/g, ' ')
-    .slice(0, 60);
-}
-
 /**
- * Builds a parameterized Overpass QL query using either radius `(around:...)`
- * or viewport bounding box `(south,west,north,east)`, with optional POI keyword.
+ * Builds a strict category-specific Overpass QL query for one of the 6 supported categories.
  */
 export function buildOverpassQuery(options: {
   category: PlaceCategory;
@@ -103,8 +94,6 @@ export function buildOverpassQuery(options: {
   lng: number;
   radius: number;
   bounds?: MapBounds | null;
-  keyword?: string;
-  hinduTemplesOnly?: boolean;
 }): string {
   const { lat, lng, radius } = validateQueryParams(
     options.lat,
@@ -119,44 +108,156 @@ export function buildOverpassQuery(options: {
       })()
     : `(around:${radius},${lat},${lng})`;
 
-  const safeKeyword = options.keyword ? sanitizeOverpassRegex(options.keyword) : '';
   const statements: string[] = [];
 
-  if (safeKeyword.length >= 2) {
-    const kwRegex = safeKeyword;
-    statements.push(
-      `  nwr["name"~"${kwRegex}",i]["amenity"]${areaFilter};`,
-      `  nwr["name"~"${kwRegex}",i]["tourism"]${areaFilter};`,
-      `  nwr["name"~"${kwRegex}",i]["shop"]${areaFilter};`,
-      `  nwr["name"~"${kwRegex}",i]["leisure"]${areaFilter};`,
-      `  nwr["name"~"${kwRegex}",i]["historic"]${areaFilter};`,
-      `  nwr["name"~"${kwRegex}",i]["railway"]${areaFilter};`
-    );
-  } else {
-    const config = CATEGORY_CONFIG[options.category];
-    for (const { key, value } of config.osmTagPairs) {
-      const extraFilter =
-        options.category === 'temple' && options.hinduTemplesOnly
-          ? '["religion"="hindu"]'
-          : '';
-      // For broad "all" queries, require a name tag to surface meaningful mapped POIs
-      const nameGuard = options.category === 'all' ? '["name"]' : '';
-      const filterExpr = `["${key}"="${value}"]${extraFilter}${nameGuard}${areaFilter}`;
-      statements.push(`  node${filterExpr};`);
-      statements.push(`  way${filterExpr};`);
-      if (options.category !== 'all') {
-        statements.push(`  relation${filterExpr};`);
-      }
-    }
-  }
+  switch (options.category) {
+    case 'cafe':
+      statements.push(`  nwr["amenity"="cafe"]${areaFilter};`);
+      break;
 
-  const limitClause = options.category === 'all' ? 'out center tags 180;' : 'out center tags;';
+    case 'restaurant':
+      statements.push(
+        `  nwr["amenity"="restaurant"]${areaFilter};`,
+        `  nwr["amenity"="fast_food"]${areaFilter};`,
+        `  nwr["amenity"="food_court"]${areaFilter};`
+      );
+      break;
+
+    case 'hotel':
+      statements.push(
+        `  nwr["tourism"="hotel"]${areaFilter};`,
+        `  nwr["tourism"="hostel"]${areaFilter};`,
+        `  nwr["tourism"="guest_house"]${areaFilter};`,
+        `  nwr["tourism"="motel"]${areaFilter};`,
+        `  nwr["tourism"="apartment"]${areaFilter};`,
+        `  nwr["tourism"="chalet"]${areaFilter};`,
+        `  nwr["tourism"="camp_site"]${areaFilter};`
+      );
+      break;
+
+    case 'temple':
+      statements.push(
+        `  nwr["amenity"="place_of_worship"]["religion"="hindu"]${areaFilter};`,
+        `  nwr["tourism"="place_of_worship"]["religion"="hindu"]${areaFilter};`,
+        `  nwr["building"="temple"]["religion"="hindu"]${areaFilter};`,
+        `  nwr["building"="temple"][!"religion"]${areaFilter};`
+      );
+      break;
+
+    case 'park':
+      statements.push(
+        `  nwr["leisure"="park"]${areaFilter};`,
+        `  nwr["leisure"="garden"]${areaFilter};`,
+        `  nwr["leisure"="nature_reserve"]${areaFilter};`
+      );
+      break;
+
+    case 'shopping_mall':
+      statements.push(
+        `  nwr["shop"="mall"]${areaFilter};`,
+        `  nwr["building"="mall"]${areaFilter};`,
+        `  nwr["amenity"="shopping_centre"]${areaFilter};`
+      );
+      break;
+  }
 
   return `[out:json][timeout:25];
 (
 ${statements.join('\n')}
 );
-${limitClause}`;
+out center tags;`;
+}
+
+const NON_HINDU_RELIGIONS = new Set([
+  'christian',
+  'muslim',
+  'islam',
+  'sikh',
+  'buddhist',
+  'jain',
+  'jewish',
+  'taoist',
+  'shinto',
+  'zoroastrian',
+  'bahai',
+]);
+
+const HINDU_EVIDENCE_RE =
+  /\b(mandir|hindu|shiva|mahadev|vishnu|krishna|radha|rama|ram|hanuman|ganesh|ganapati|vinayaka|durga|devi|kali|lakshmi|saraswati|balaji|venkateswara|murugan|subramanya|ayyappa|narasimha|jagannath|iskcon|swaminarayan|kovil|devalaya|amman|bhagwati|mata|sri |shri )\b/i;
+
+const NON_HINDU_NAME_RE =
+  /\b(church|cathedral|chapel|mosque|masjid|dargah|gurudwara|gurdwara|buddhist|pagoda|wat |stupa|synagogue|jain|derasar|basilica)\b/i;
+
+function isStrictlyValidForCategory(
+  category: PlaceCategory,
+  tags: Record<string, string>
+): boolean {
+  switch (category) {
+    case 'cafe':
+      return tags.amenity === 'cafe';
+
+    case 'restaurant':
+      return (
+        tags.amenity === 'restaurant' ||
+        tags.amenity === 'fast_food' ||
+        tags.amenity === 'food_court'
+      );
+
+    case 'hotel':
+      return (
+        tags.tourism === 'hotel' ||
+        tags.tourism === 'hostel' ||
+        tags.tourism === 'guest_house' ||
+        tags.tourism === 'motel' ||
+        tags.tourism === 'apartment' ||
+        tags.tourism === 'chalet' ||
+        tags.tourism === 'camp_site'
+      );
+
+    case 'temple': {
+      const religion = tags.religion?.trim().toLowerCase();
+      if (religion) {
+        return religion === 'hindu';
+      }
+      // Without explicit religion=hindu, only accept building=temple when Hindu evidence exists and non-Hindu signs are absent
+      if (tags.building === 'temple') {
+        const denomination = tags.denomination?.trim().toLowerCase() || '';
+        const name = `${tags.name || ''} ${tags['name:en'] || ''}`.trim();
+        if (NON_HINDU_RELIGIONS.has(denomination) || NON_HINDU_NAME_RE.test(name)) {
+          return false;
+        }
+        return (
+          Boolean(tags.deity) ||
+          /(hindu|vaishnav|shaiv|shakt|smart|iskcon|swaminarayan|gaudiya)/.test(
+            denomination
+          ) ||
+          HINDU_EVIDENCE_RE.test(name)
+        );
+      }
+      return false;
+    }
+
+    case 'park':
+      return (
+        tags.leisure === 'park' ||
+        tags.leisure === 'garden' ||
+        tags.leisure === 'nature_reserve'
+      );
+
+    case 'shopping_mall':
+      // Reject individual shops, supermarkets, convenience stores, or markets
+      if (tags.shop && tags.shop !== 'mall') {
+        return false;
+      }
+      if (tags.amenity === 'marketplace') {
+        return false;
+      }
+      return (
+        tags.shop === 'mall' ||
+        tags.building === 'mall' ||
+        tags.amenity === 'shopping_centre'
+      );
+  }
 }
 
 function formatTagLabel(raw: string): string {
@@ -168,84 +269,27 @@ function formatTagLabel(raw: string): string {
     .join(' ');
 }
 
-/**
- * Infers the app PlaceCategory from arbitrary OSM tags returned by "all" or keyword queries.
- */
-export function inferCategoryFromOsmTags(
-  tags: Record<string, string>,
-  requestedCategory: PlaceCategory
-): PlaceCategory {
-  if (requestedCategory !== 'all') return requestedCategory;
-
-  if (tags.amenity === 'place_of_worship' || tags.tourism === 'place_of_worship') {
-    return 'temple';
-  }
-  if (['restaurant', 'fast_food', 'food_court'].includes(tags.amenity || '')) {
-    return 'restaurant';
-  }
-  if (['cafe', 'ice_cream'].includes(tags.amenity || '') || tags.shop === 'bakery') {
-    return 'cafe';
-  }
-  if (['hotel', 'hostel', 'guest_house', 'motel', 'resort'].includes(tags.tourism || '')) {
-    return 'hotel';
-  }
-  if (['hospital', 'clinic', 'doctors', 'dentist'].includes(tags.amenity || '')) {
-    return 'hospital';
-  }
-  if (tags.amenity === 'pharmacy') return 'pharmacy';
-  if (['atm', 'bank'].includes(tags.amenity || '')) return 'atm_bank';
-  if (tags.shop || tags.amenity === 'marketplace') return 'shopping';
-  if (tags.leisure || tags.natural) return 'park';
-  if (
-    tags.railway ||
-    tags.aeroway ||
-    ['bus_station', 'fuel', 'charging_station', 'parking'].includes(tags.amenity || '')
-  ) {
-    return 'transport';
-  }
-  if (
-    ['university', 'college', 'school', 'library', 'police', 'post_office', 'townhall'].includes(
-      tags.amenity || ''
-    )
-  ) {
-    return 'civic';
-  }
-  if (
-    tags.historic ||
-    ['attraction', 'museum', 'viewpoint'].includes(tags.tourism || '') ||
-    ['cinema', 'theatre'].includes(tags.amenity || '')
-  ) {
-    return 'attraction';
-  }
-
-  return 'attraction';
-}
-
 function deriveSubCategory(
   category: PlaceCategory,
   tags: Record<string, string>
 ): string {
-  if (category === 'temple') {
-    if (tags.religion === 'hindu') return 'Hindu Temple';
-    if (tags.religion) return `${formatTagLabel(tags.religion)} Place of Worship`;
-    return 'Place of Worship';
-  }
+  if (category === 'temple') return 'Hindu Temple';
+  if (category === 'shopping_mall') return 'Shopping Mall';
+
   const rawTag =
-    tags.amenity ||
-    tags.tourism ||
-    tags.leisure ||
-    tags.shop ||
-    tags.historic ||
-    tags.railway ||
-    tags.aeroway ||
-    tags.natural;
+    category === 'hotel'
+      ? tags.tourism
+      : category === 'park'
+      ? tags.leisure
+      : tags.amenity;
+
   if (rawTag) {
     return rawTag
       .split('_')
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(' ');
   }
-  return CATEGORY_CONFIG[category].shortLabel;
+  return CATEGORY_CONFIG[category].label;
 }
 
 function buildOsmAddress(tags: Record<string, string>): string | undefined {
@@ -277,16 +321,10 @@ function buildOsmAmenities(tags: Record<string, string>): string[] {
   if (tags.outdoor_seating === 'yes') items.push('Outdoor Seating');
   if (tags.takeaway === 'yes') items.push('Takeaway');
   if (tags.delivery === 'yes') items.push('Delivery');
-  if (tags.drive_through === 'yes') items.push('Drive-Through');
-  if (tags.emergency === 'yes') items.push('Emergency Services');
   if (tags['diet:vegetarian'] === 'only') items.push('Pure Vegetarian');
   else if (tags['diet:vegetarian'] === 'yes') items.push('Vegetarian Options');
   if (tags['diet:vegan'] === 'only' || tags['diet:vegan'] === 'yes') {
     items.push('Vegan Options');
-  }
-  if (tags.fee === 'no') items.push('Free Entry');
-  if (tags.building && tags.building !== 'yes') {
-    items.push(`Building: ${formatTagLabel(tags.building)}`);
   }
   return items;
 }
@@ -324,9 +362,56 @@ function combineAbortSignals(
   };
 }
 
+function scorePlaceRichness(p: Place): number {
+  const typeWeight = p.osmType === 'relation' ? 3 : p.osmType === 'way' ? 2 : 1;
+  return (
+    typeWeight +
+    (p.hasOfficialName ? 4 : 0) +
+    (p.address ? 2 : 0) +
+    (p.phoneNumber ? 1 : 0) +
+    (p.website ? 1 : 0) +
+    (p.openingHours ? 1 : 0)
+  );
+}
+
 /**
- * Fetches nearby or viewport-bounded OpenStreetMap POIs via Overpass API
- * with automatic mirror failover if the primary endpoint is busy/unavailable.
+ * Deduplicates places by OSM type+id AND collapses duplicate named entries
+ * within ~300 m (e.g. a park or mall mapped as both a polygon way and a node).
+ */
+function deduplicatePlaces(places: Place[]): Place[] {
+  const result: Place[] = [];
+
+  for (const candidate of places) {
+    if (!candidate.hasOfficialName) {
+      result.push(candidate);
+      continue;
+    }
+
+    const normName = candidate.name.trim().toLowerCase();
+    const existingIdx = result.findIndex((existing) => {
+      if (!existing.hasOfficialName) return false;
+      if (existing.name.trim().toLowerCase() !== normName) return false;
+      const distKm = calculateDistanceKm(
+        existing.location.lat,
+        existing.location.lng,
+        candidate.location.lat,
+        candidate.location.lng
+      );
+      return distKm <= 0.35;
+    });
+
+    if (existingIdx === -1) {
+      result.push(candidate);
+    } else if (scorePlaceRichness(candidate) > scorePlaceRichness(result[existingIdx])) {
+      result[existingIdx] = candidate;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Fetches nearby or viewport-bounded places for one of the 6 categories via Overpass API.
  */
 export async function searchOverpassPlaces(
   options: {
@@ -349,10 +434,9 @@ export async function searchOverpassPlaces(
       )},${bounds.east.toFixed(3)}`
     : `r:${radius}`;
 
-  const kwKey = filters.keyword.trim().toLowerCase();
-  const cacheKey = `${filters.category}:${filters.hinduTemplesOnly ? 'h' : 'a'}:${kwKey}:${lat.toFixed(
+  const cacheKey = `${filters.category}:${lat.toFixed(4)}:${lng.toFixed(
     4
-  )}:${lng.toFixed(4)}:${boundsKey}`;
+  )}:${boundsKey}`;
 
   const cached = placesCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
@@ -374,8 +458,6 @@ export async function searchOverpassPlaces(
     lng,
     radius,
     bounds,
-    keyword: filters.keyword,
-    hinduTemplesOnly: filters.hinduTemplesOnly,
   });
 
   let elements: OverpassElement[] = [];
@@ -401,7 +483,7 @@ export async function searchOverpassPlaces(
         }
         if (response.status === 504 || response.status === 408) {
           throw new Error(
-            'Overpass API timed out for this area. Try a smaller radius or specific category.'
+            'Overpass API timed out for this area. Try a smaller radius (1–5 km).'
           );
         }
         throw new Error(`Overpass API returned HTTP ${response.status}.`);
@@ -427,7 +509,7 @@ export async function searchOverpassPlaces(
   }
 
   const seenOsmObjects = new Set<string>();
-  const places: Place[] = [];
+  const rawMapped: Place[] = [];
 
   for (const el of elements) {
     if (!el || !el.type || typeof el.id !== 'number') continue;
@@ -440,8 +522,9 @@ export async function searchOverpassPlaces(
     if (typeof elLat !== 'number' || typeof elLng !== 'number') continue;
 
     const tags = el.tags || {};
-    const category = inferCategoryFromOsmTags(tags, filters.category);
-    const subCategory = deriveSubCategory(category, tags);
+    if (!isStrictlyValidForCategory(filters.category, tags)) continue;
+
+    const subCategory = deriveSubCategory(filters.category, tags);
     const officialName = (
       tags.name ||
       tags['name:en'] ||
@@ -466,23 +549,14 @@ export async function searchOverpassPlaces(
           .join(', ')
       : undefined;
 
-    const wikipediaTag = tags.wikipedia?.trim() || undefined;
-
-    places.push({
+    rawMapped.push({
       id,
-      source: 'overpass',
       osmType: el.type,
       osmId: el.id,
-      sourceUrl: osmUrl,
       osmUrl,
-      wikipediaTag,
-      thumbnailUrl:
-        tags.image && tags.image.startsWith('https://')
-          ? tags.image
-          : undefined,
       name: displayName,
       hasOfficialName,
-      category,
+      category: filters.category,
       subCategory,
       religion: tags.religion ? formatTagLabel(tags.religion) : undefined,
       address: buildOsmAddress(tags),
@@ -505,8 +579,69 @@ export async function searchOverpassPlaces(
     });
   }
 
-  placesCache.set(cacheKey, { timestamp: Date.now(), places });
-  return places;
+  const deduped = deduplicatePlaces(rawMapped);
+  placesCache.set(cacheKey, { timestamp: Date.now(), places: deduped });
+  return deduped;
+}
+
+/**
+ * Applies user filters & sorting within the active category.
+ */
+export function applyPlaceFiltersAndSort(
+  input: Place[],
+  filters: SearchFilters,
+  maxRadiusKm?: number
+): Place[] {
+  let list = input.filter((p) => p.category === filters.category);
+
+  if (typeof maxRadiusKm === 'number') {
+    list = list.filter((p) => p.distanceKm <= maxRadiusKm + 0.15);
+  }
+
+  if (filters.keyword.trim().length > 0) {
+    const kw = filters.keyword.trim().toLowerCase();
+    list = list.filter(
+      (p) =>
+        p.name.toLowerCase().includes(kw) ||
+        (p.subCategory && p.subCategory.toLowerCase().includes(kw)) ||
+        (p.address && p.address.toLowerCase().includes(kw)) ||
+        (p.cuisineType && p.cuisineType.toLowerCase().includes(kw))
+    );
+  }
+
+  if (filters.vegOnly) {
+    list = list.filter((p) => p.isVegetarian === true);
+  }
+
+  if (filters.wheelchairOnly) {
+    list = list.filter((p) => p.wheelchairAccessible === true);
+  }
+
+  if (filters.open24x7Only) {
+    list = list.filter((p) => p.is24x7 === true);
+  }
+
+  if (filters.hasContactOnly) {
+    list = list.filter((p) => Boolean(p.phoneNumber || p.website));
+  }
+
+  if (filters.sortBy === 'nearest') {
+    list.sort((a, b) => a.distanceKm - b.distanceKm);
+  } else if (filters.sortBy === 'name') {
+    list.sort((a, b) => {
+      if (a.hasOfficialName !== b.hasOfficialName) {
+        return a.hasOfficialName ? -1 : 1;
+      }
+      return a.name.localeCompare(b.name);
+    });
+  } else {
+    list.sort((a, b) => {
+      const diff = scorePlaceRichness(b) - scorePlaceRichness(a);
+      return diff !== 0 ? diff : a.distanceKm - b.distanceKm;
+    });
+  }
+
+  return list;
 }
 
 interface NominatimSearchResult {
@@ -529,7 +664,7 @@ interface NominatimSearchResult {
 
 /**
  * Explicit address/city/landmark search via Nominatim (/search).
- * Respects Nominatim usage policy: invoked ONLY on explicit user submit, never on keystrokes.
+ * Invoked ONLY on explicit user submit (never on keystrokes).
  */
 export async function searchNominatimExplicit(
   query: string,
@@ -594,9 +729,6 @@ export async function searchNominatimExplicit(
   }
 }
 
-/**
- * Reverse geocodes coordinates to an approximate address via Nominatim (/reverse).
- */
 export async function reverseGeocodeNominatim(
   lat: number,
   lng: number,

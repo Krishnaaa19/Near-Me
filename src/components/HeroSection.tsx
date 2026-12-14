@@ -193,18 +193,18 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-100/80 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-semibold mb-5 shadow-sm">
           <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <span>OpenStreetMap • Overpass API • Nominatim • Wikipedia Geo</span>
+          <span>OpenStreetMap • Overpass API • Nominatim</span>
         </div>
 
         <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight sm:leading-none mb-4">
-          Explore Real-World Places{' '}
+          Cafes, Dining, Stays, Temples, Parks &amp;{' '}
           <span className="bg-gradient-to-r from-indigo-600 via-purple-600 to-emerald-600 bg-clip-text text-transparent">
-            Anywhere
+            Malls Near You
           </span>
         </h1>
 
         <p className="max-w-2xl mx-auto text-base sm:text-lg text-slate-600 dark:text-slate-400 mb-6 font-normal">
-          Discover amenities, parks, transit stations, shops, landmarks, healthcare, and worship places using open geographic data—no API key needed.
+          Discover Cafes, Restaurants, Stays &amp; Hotels, Hindu Temples, Parks, and Shopping Malls around your GPS location or any searched address.
         </p>
 
         {/* Search Mode Switcher */}
@@ -277,7 +277,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 placeholder={
                   searchMode === 'address'
                     ? "Enter city, neighborhood, or address & press Search (e.g. 'Connaught Place, Delhi')..."
-                    : "Search any place name or type nearby (e.g. 'Metro', 'Park', 'Library', 'Petrol')..."
+                    : "Filter results in active category by name (e.g. 'Starbucks', 'Birla', 'Central')..."
                 }
                 aria-label={
                   searchMode === 'address'

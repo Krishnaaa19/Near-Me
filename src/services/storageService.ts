@@ -1,14 +1,22 @@
-import { Place } from '../types';
+import { ALLOWED_CATEGORIES, Place, PlaceCategory } from '../types';
 
-const FAVORITES_KEY = 'nearme_osm_favorites_v1';
+const FAVORITES_KEY = 'nearme_osm_favorites_v2';
 const RECENT_SEARCHES_KEY = 'nearme_recent_searches_v1';
 const THEME_KEY = 'nearme_theme_v1';
+
+function isAllowedCategory(cat: unknown): cat is PlaceCategory {
+  return typeof cat === 'string' && (ALLOWED_CATEGORIES as readonly string[]).includes(cat);
+}
 
 export const storageService = {
   getFavorites(): Place[] {
     try {
       const data = localStorage.getItem(FAVORITES_KEY);
-      return data ? (JSON.parse(data) as Place[]) : [];
+      if (!data) return [];
+      const parsed = JSON.parse(data) as Place[];
+      return Array.isArray(parsed)
+        ? parsed.filter((item) => isAllowedCategory(item?.category))
+        : [];
     } catch (e) {
       console.error('Failed to load favorites', e);
       return [];

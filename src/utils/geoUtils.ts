@@ -48,11 +48,13 @@ export interface ParsedSmartQuery {
   category?: PlaceCategory;
   radiusMeters?: number;
   locationQuery?: string;
-  poiKeyword?: string;
   isNearMe: boolean;
   cleanKeywords: string;
 }
 
+/**
+ * Parses natural-language queries strictly into the 6 allowed categories.
+ */
 export function parseSmartSearch(query: string): ParsedSmartQuery {
   const normalized = query.trim().toLowerCase();
   let category: PlaceCategory | undefined;
@@ -60,30 +62,18 @@ export function parseSmartSearch(query: string): ParsedSmartQuery {
   let isNearMe = false;
   let locationQuery = '';
 
-  if (/\b(restaurant|restaurants|food|dining|eatery|biryani|dhaba|fast food)\b/.test(normalized)) {
-    category = 'restaurant';
-  } else if (/\b(cafe|cafes|coffee|bakery|ice cream|tea|chai|espresso)\b/.test(normalized)) {
+  if (/\b(cafe|cafes|coffee|espresso)\b/.test(normalized)) {
     category = 'cafe';
-  } else if (/\b(hotel|hotels|hostel|hostels|guest house|motel|resort|stay|stays|lodge)\b/.test(normalized)) {
+  } else if (/\b(restaurant|restaurants|food|dining|eatery|biryani|dhaba|fast food)\b/.test(normalized)) {
+    category = 'restaurant';
+  } else if (/\b(hotel|hotels|hostel|hostels|guest house|motel|stay|stays|apartment|chalet|camp)\b/.test(normalized)) {
     category = 'hotel';
-  } else if (/\b(temple|temples|mandir|church|mosque|gurudwara|shrine|worship)\b/.test(normalized)) {
+  } else if (/\b(temple|temples|mandir|hindu temple|shrine)\b/.test(normalized)) {
     category = 'temple';
-  } else if (/\b(park|parks|garden|gardens|nature|reserve|playground|trail)\b/.test(normalized)) {
+  } else if (/\b(park|parks|garden|gardens|nature reserve)\b/.test(normalized)) {
     category = 'park';
-  } else if (/\b(metro|station|railway|bus|transit|fuel|petrol|gas|ev|charging|parking|airport)\b/.test(normalized)) {
-    category = 'transport';
-  } else if (/\b(hospital|hospitals|clinic|clinics|doctor|doctors|dentist|medical)\b/.test(normalized)) {
-    category = 'hospital';
-  } else if (/\b(pharmacy|pharmacies|chemist|drugstore|medicine)\b/.test(normalized)) {
-    category = 'pharmacy';
-  } else if (/\b(atm|atms|bank|banks|cash)\b/.test(normalized)) {
-    category = 'atm_bank';
-  } else if (/\b(shop|shopping|supermarket|mall|market|convenience|grocery|store)\b/.test(normalized)) {
-    category = 'shopping';
-  } else if (/\b(school|college|university|library|police|post office|civic)\b/.test(normalized)) {
-    category = 'civic';
-  } else if (/\b(attraction|attractions|museum|museums|viewpoint|monument|castle|cinema|theatre|tourist)\b/.test(normalized)) {
-    category = 'attraction';
+  } else if (/\b(mall|malls|shopping mall|shopping malls|shopping centre|shopping center)\b/.test(normalized)) {
+    category = 'shopping_mall';
   }
 
   if (/\b(near me|nearby|near my location|around me|close to me|current location)\b/.test(normalized)) {
@@ -156,10 +146,5 @@ export const PRESET_CITIES: PresetCity[] = [
     name: 'Chennai',
     coords: { lat: 13.08268, lng: 80.270718, name: 'Chennai, Tamil Nadu' },
     tagline: 'Cultural Hub & Marina Coast',
-  },
-  {
-    name: 'London',
-    coords: { lat: 51.507351, lng: -0.127758, name: 'London, UK' },
-    tagline: 'Historic Thames Metropolis',
   },
 ];

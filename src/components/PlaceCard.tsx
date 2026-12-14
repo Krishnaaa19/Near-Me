@@ -5,6 +5,7 @@ import {
   Copy,
   ExternalLink,
   Eye,
+  Globe,
   Heart,
   MapPin,
   Navigation,
@@ -37,7 +38,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
   distanceFromUser,
 }) => {
   const [copied, setCopied] = useState(false);
-  const meta = CATEGORY_CONFIG[place.category] || CATEGORY_CONFIG.attraction;
+  const meta = CATEGORY_CONFIG[place.category];
 
   const handleCopyLocation = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -102,16 +103,8 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
               </span>
             </div>
 
-            <span
-              className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
-                place.source === 'wikipedia'
-                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
-                  : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 font-mono'
-              }`}
-            >
-              {place.source === 'wikipedia'
-                ? 'Wikipedia'
-                : `${place.osmType}/${place.osmId}`}
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              {place.osmType}/{place.osmId}
             </span>
           </div>
 
@@ -129,12 +122,6 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1">
               Cuisine: {place.cuisineType}
               {place.isVegetarian ? ' • Veg Friendly' : ''}
-            </p>
-          )}
-
-          {place.religion && place.category === 'temple' && (
-            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 mt-1">
-              Tradition: {place.religion}
             </p>
           )}
 
@@ -171,6 +158,13 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             </div>
           )}
 
+          {place.website && (
+            <div className="mt-1.5 flex items-center gap-1.5 text-xs text-indigo-600 dark:text-indigo-400">
+              <Globe className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{place.website}</span>
+            </div>
+          )}
+
           {place.amenities.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1">
               {place.amenities.slice(0, 3).map((amenity, idx) => (
@@ -199,7 +193,7 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
           >
             <Eye className="w-3.5 h-3.5 text-slate-500" />
-            <span>Map</span>
+            <span>View on Map</span>
           </button>
 
           <button
@@ -210,20 +204,16 @@ export const PlaceCard: React.FC<PlaceCardProps> = ({
             className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all"
           >
             <Route className="w-3.5 h-3.5" />
-            <span>Directions</span>
+            <span>Get Directions</span>
           </button>
 
           <a
-            href={place.sourceUrl}
+            href={place.osmUrl}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
             className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 hover:text-indigo-600 transition-colors"
-            title={
-              place.source === 'wikipedia'
-                ? 'Open Wikipedia Article'
-                : 'View on OpenStreetMap'
-            }
+            title="View on OpenStreetMap"
           >
             <ExternalLink className="w-4 h-4" />
           </a>

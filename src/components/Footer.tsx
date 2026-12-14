@@ -33,7 +33,7 @@ export const Footer: React.FC<FooterProps> = ({
               </span>
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-sm">
-              Discover restaurants, cafes, hotels, temples, hospitals, pharmacies, ATMs, shopping, and attractions powered by OpenStreetMap, Leaflet, Overpass API, Nominatim, and OSRM.
+              Discover Cafes, Restaurants, Stays &amp; Hotels, Hindu Temples, Parks, and Shopping Malls powered by OpenStreetMap, Leaflet, Overpass API, Nominatim, and OSRM.
             </p>
             <div className="flex items-center gap-3 pt-1">
               <a
@@ -53,7 +53,7 @@ export const Footer: React.FC<FooterProps> = ({
               Categories
             </h4>
             <ul className="space-y-2 text-xs sm:text-sm">
-              {CATEGORY_LIST.slice(0, 5).map((cat) => (
+              {CATEGORY_LIST.map((cat) => (
                 <li key={cat.id}>
                   <button
                     onClick={() => {

@@ -12,7 +12,6 @@ import { FilterDrawer } from './FilterDrawer';
 
 interface PlacesListSectionProps {
   places: Place[];
-  sourceCounts: { overpass: number; wikipedia: number };
   isLoading: boolean;
   errorMessage: string | null;
   onRetrySearch: () => void;
@@ -31,7 +30,6 @@ interface PlacesListSectionProps {
 
 export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
   places,
-  sourceCounts,
   isLoading,
   errorMessage,
   onRetrySearch,
@@ -58,8 +56,7 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
     filters.vegOnly ||
     filters.wheelchairOnly ||
     filters.open24x7Only ||
-    filters.hasContactOnly ||
-    filters.hinduTemplesOnly;
+    filters.hasContactOnly;
 
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
@@ -70,42 +67,17 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
               {meta.emoji} {meta.label}
             </h2>
             <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300">
-              {places.length} shown
+              {places.length} found
             </span>
           </div>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
             {isViewportSearch
-              ? 'Results inside active map viewport'
-              : `Searching within ${filters.radius / 1000} km`}
-            {!isLoading &&
-              ` • ${sourceCounts.overpass} OpenStreetMap${
-                sourceCounts.wikipedia > 0
-                  ? ` + ${sourceCounts.wikipedia} Wikipedia`
-                  : ''
-              }`}
+              ? 'OpenStreetMap results inside active map viewport'
+              : `OpenStreetMap results within ${filters.radius / 1000} km`}
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 w-full md:w-auto">
-          {filters.category === 'temple' && (
-            <button
-              type="button"
-              onClick={() =>
-                onFilterChange({
-                  ...filters,
-                  hinduTemplesOnly: !filters.hinduTemplesOnly,
-                })
-              }
-              className={`px-3 py-2.5 rounded-xl text-xs font-bold border transition-all shrink-0 ${
-                filters.hinduTemplesOnly
-                  ? 'bg-amber-500 text-white border-amber-500'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:bg-slate-50'
-              }`}
-            >
-              {filters.hinduTemplesOnly ? 'Hindu Temples ✓' : 'Hindu Temples Only'}
-            </button>
-          )}
-
           <select
             value={filters.sortBy}
             onChange={(e) =>
@@ -139,7 +111,6 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
         </div>
       </div>
 
-      {/* Active Filter Chips */}
       {hasActiveCustomFilters && (
         <div className="flex flex-wrap items-center gap-2 mb-6 text-xs">
           <span className="text-slate-400 font-medium">Active filters:</span>
@@ -205,19 +176,6 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
             </span>
           )}
 
-          {filters.hinduTemplesOnly && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-medium border border-amber-200 dark:border-amber-800">
-              <span>Hindu Temples Only</span>
-              <button
-                onClick={() =>
-                  onFilterChange({ ...filters, hinduTemplesOnly: false })
-                }
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          )}
-
           <button
             onClick={() =>
               onFilterChange({
@@ -227,7 +185,6 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
                 wheelchairOnly: false,
                 open24x7Only: false,
                 hasContactOnly: false,
-                hinduTemplesOnly: false,
               })
             }
             className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-semibold ml-1"
@@ -242,7 +199,7 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
           <div className="flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
             <div className="text-xs sm:text-sm">
-              <p className="font-bold">Location Discovery Error</p>
+              <p className="font-bold">Overpass API Request Failed</p>
               <p className="opacity-90 mt-0.5">{errorMessage}</p>
             </div>
           </div>
@@ -282,10 +239,10 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
             <AlertCircle className="w-7 h-7" />
           </div>
           <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-            No matching places found
+            No {meta.label.toLowerCase()} found within {filters.radius / 1000} km
           </h3>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-            Try expanding the search radius, switching to All Mapped Places, or clearing keyword/tag filters.
+            OpenStreetMap coverage varies by area. Try expanding the search radius or clearing filters.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
@@ -315,7 +272,6 @@ export const PlacesListSection: React.FC<PlacesListSectionProps> = ({
                     wheelchairOnly: false,
                     open24x7Only: false,
                     hasContactOnly: false,
-                    hinduTemplesOnly: false,
                   })
                 }
                 className="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 transition-colors"

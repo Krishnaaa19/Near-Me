@@ -23,10 +23,10 @@ import {
 import { calculateDistanceKm, PRESET_CITIES } from './utils/geoUtils';
 import { CATEGORY_LIST } from './utils/categoryConfig';
 import {
-  applyDiscoveryFiltersAndSort,
-  discoverNearbyLocations,
-} from './services/locationDiscoveryService';
-import { reverseGeocodeNominatim } from './services/osmApiService';
+  applyPlaceFiltersAndSort,
+  reverseGeocodeNominatim,
+  searchOverpassPlaces,
+} from './services/osmApiService';
 import { storageService } from './services/storageService';
 
 export const App: React.FC = () => {
@@ -46,23 +46,17 @@ export const App: React.FC = () => {
   });
 
   const [filters, setFilters] = useState<SearchFilters>({
-    category: 'all',
+    category: 'cafe',
     radius: 3000,
     keyword: '',
-    includeWikipedia: true,
     vegOnly: false,
     wheelchairOnly: false,
     open24x7Only: false,
     hasContactOnly: false,
-    hinduTemplesOnly: false,
     sortBy: 'nearest',
   });
 
   const [rawPlaces, setRawPlaces] = useState<Place[]>([]);
-  const [sourceCounts, setSourceCounts] = useState<{
-    overpass: number;
-    wikipedia: number;
-  }>({ overpass: 0, wikipedia: 0 });
   const [isLoadingPlaces, setIsLoadingPlaces] = useState<boolean>(true);
   const [placesError, setPlacesError] = useState<string | null>(null);
 
@@ -103,7 +97,7 @@ export const App: React.FC = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  // Multi-source location discovery (Overpass + Wikipedia GeoSearch) with AbortController
+  // Category-specific Overpass query with AbortController cancellation
   const fetchNearbyPlaces = useCallback(async () => {
     searchAbortRef.current?.abort();
     const controller = new AbortController();
@@ -113,7 +107,7 @@ export const App: React.FC = () => {
     setPlacesError(null);
 
     try {
-      const result = await discoverNearbyLocations(
+      const results = await searchOverpassPlaces(
         {
           center: searchCenter,
           filters,
@@ -123,21 +117,16 @@ export const App: React.FC = () => {
       );
 
       if (!controller.signal.aborted) {
-        setRawPlaces(result.places);
-        setSourceCounts(result.sourceCounts);
-        if (result.warnings.length > 0 && result.places.length > 0) {
-          addToast('info', 'Partial Data Notice', result.warnings[0]);
-        }
+        setRawPlaces(results);
       }
     } catch (err: unknown) {
       if ((err as Error)?.name === 'AbortError') return;
       const msg =
         (err as Error)?.message ||
-        'Could not fetch places from open mapping APIs.';
+        'Could not fetch places from Overpass API.';
       setPlacesError(msg);
       setRawPlaces([]);
-      setSourceCounts({ overpass: 0, wikipedia: 0 });
-      addToast('error', 'Search Failed', msg);
+      addToast('error', 'Overpass Search Failed', msg);
     } finally {
       if (!controller.signal.aborted) {
         setIsLoadingPlaces(false);
@@ -149,9 +138,6 @@ export const App: React.FC = () => {
     activeViewportBounds,
     filters.category,
     filters.radius,
-    filters.keyword,
-    filters.includeWikipedia,
-    filters.hinduTemplesOnly,
     addToast,
   ]);
 
@@ -175,7 +161,7 @@ export const App: React.FC = () => {
       isFavorite: favorites.some((f) => f.id === p.id),
     }));
 
-    return applyDiscoveryFiltersAndSort(
+    return applyPlaceFiltersAndSort(
       withDistance,
       filters,
       activeViewportBounds ? undefined : filters.radius / 1000
@@ -332,7 +318,6 @@ export const App: React.FC = () => {
       category,
       vegOnly:
         category === 'restaurant' || category === 'cafe' ? prev.vegOnly : false,
-      hinduTemplesOnly: category === 'temple' ? prev.hinduTemplesOnly : false,
     }));
   };
 
@@ -424,7 +409,6 @@ export const App: React.FC = () => {
 
             <PlacesListSection
               places={places}
-              sourceCounts={sourceCounts}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
               onRetrySearch={fetchNearbyPlaces}
@@ -479,7 +463,6 @@ export const App: React.FC = () => {
 
             <PlacesListSection
               places={places}
-              sourceCounts={sourceCounts}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
               onRetrySearch={fetchNearbyPlaces}
@@ -560,7 +543,6 @@ export const App: React.FC = () => {
 
             <PlacesListSection
               places={places}
-              sourceCounts={sourceCounts}
               isLoading={isLoadingPlaces}
               errorMessage={placesError}
               onRetrySearch={fetchNearbyPlaces}

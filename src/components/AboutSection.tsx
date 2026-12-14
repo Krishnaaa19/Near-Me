@@ -20,7 +20,7 @@ export const AboutSection: React.FC = () => {
           Open-Source Nearby Places Discovery
         </h1>
         <p className="mt-3 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-          NearMe connects travelers and locals with nearby restaurants, cafes, hotels, places of worship, hospitals, pharmacies, ATMs, shopping, and tourist attractions using free, open geographic APIs—with zero API keys or billing accounts required.
+          NearMe helps travelers and locals discover Cafes, Restaurants, Stays &amp; Hotels, Hindu Temples, Parks, and Shopping Malls using free, open-source geographic APIs—with zero API keys or billing accounts required.
         </p>
       </div>
 
@@ -54,10 +54,10 @@ export const AboutSection: React.FC = () => {
             <Compass className="w-6 h-6" />
           </div>
           <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-            Overpass API &amp; Wikipedia GeoSearch
+            Category-Specific Overpass Queries
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            Queries real OpenStreetMap amenities, parks, transit, shops, healthcare, civic buildings, and Wikipedia landmarks—displaying authentic tags, summaries, and direct source links without fabricated data.
+            Queries real OpenStreetMap nodes, ways, and relations strictly for Cafes, Restaurants, Stays &amp; Hotels, Hindu Temples, Parks, and Shopping Malls—without fabricated ratings or unrelated clutter.
           </p>
         </div>
 

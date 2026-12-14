@@ -43,13 +43,11 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
     count: number;
   }> = [
     { id: 'all', label: 'All Saved', count: favorites.length },
-    ...CATEGORY_LIST.filter((c) => c.id !== 'all')
-      .map((cat) => ({
-        id: cat.id,
-        label: cat.shortLabel,
-        count: favorites.filter((f) => f.category === cat.id).length,
-      }))
-      .filter((c) => c.count > 0),
+    ...CATEGORY_LIST.map((cat) => ({
+      id: cat.id,
+      label: cat.shortLabel,
+      count: favorites.filter((f) => f.category === cat.id).length,
+    })).filter((c) => c.count > 0),
   ];
 
   return (
@@ -127,7 +125,7 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredFavorites.map((place) => {
-            const meta = CATEGORY_CONFIG[place.category] || CATEGORY_CONFIG.restaurant;
+            const meta = CATEGORY_CONFIG[place.category];
             return (
               <div
                 key={place.id}
@@ -195,14 +193,14 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
                     <span>Route</span>
                   </button>
 
-                  {place.sourceUrl && (
+                  {place.osmUrl && (
                     <a
-                      href={place.sourceUrl}
+                      href={place.osmUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
                       className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-indigo-600"
-                      title="View source entry"
+                      title="View on OpenStreetMap"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
